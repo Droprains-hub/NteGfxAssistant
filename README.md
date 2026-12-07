@@ -4,16 +4,23 @@
 
 ## 简体中文
 
-为已 Root 的 Android 设备提供渲染分辨率、帧率和其他画质参数的可视化调节。软件开源免费。界面支持中英文、明暗模式和 Material Design 3 / 极光主题。部分功能需要 LSPosed，实际支持取决于游戏、设备和版本。
+面向已 Root 的 Android 设备的开源画质助手，以《异环》的画质配置为主。软件免费，界面支持中英文、明暗模式和 Material Design 3 / 极光主题。部分功能需要 LSPosed，实际支持取决于游戏、设备和版本。
 
-| 游戏 | 主要功能 |
+### 异环（Neverness to Everness）
+
+- **渲染与帧率** 可调 0.35×–3.5× 内部渲染倍率、帧率上限、抗锯齿方式、锐化和色彩参数。
+- **画质与场景** 可分别调整视距、植被、贴图、材质、阴影和后处理，也可调节城市 NPC 和车流密度。
+- **区服支持** 自动识别官服、哔哩哔哩服、台服与国际服的安装状态，并切换对应的配置目录。
+- **配置管理** 支持初始化、重写、一键恢复和诊断日志导出。通过 `su` 写入，兼容 KernelSU、Magisk 等环境，采用原子替换并锁定为只读。
+- **实验性 ANF 补丁** 可单独启用或移除，也可随配置一键还原。
+
+### 其他游戏
+
+| 游戏 | 支持功能 |
 | --- | --- |
-| 异环 | 调整渲染倍率、帧率、色彩和交通密度。可分别调整视距、植被、贴图、材质与后处理。 |
-| 蓝色星原 | 设置帧率上限，开启渲染分辨率增强。 |
-| 星布谷地 | 设置帧率上限，开启渲染分辨率增强。 |
-| 明日方舟：终末地 | 设置帧率上限，选择渲染分辨率档位。 |
-
-《异环》支持官服、哔哩哔哩服、台服与国际服，可自动识别安装状态并切换配置目录。配置管理包括初始化、重写、一键恢复和日志导出。写入兼容 KernelSU、Magisk 等提供的 `su` 环境，采用原子替换并锁定为只读。实验性 ANF 补丁可单独启用或移除，也可随配置一键还原。
+| 蓝色星原 | 帧率上限、渲染分辨率增强 |
+| 星布谷地 | 帧率上限、渲染分辨率增强 |
+| 明日方舟：终末地 | 帧率上限 |
 
 ### 构建
 
@@ -35,16 +42,23 @@
 
 ## English
 
-An open-source graphics tool for rooted Android devices. It provides visual controls for render resolution, frame rate, and other graphics settings. The interface supports Chinese and English, light and dark modes, and Material Design 3 and Aurora themes. Some features require LSPosed. Availability depends on the game, device, and version.
+A free, open-source graphics tool for rooted Android devices, focused on configuring Neverness to Everness. The interface supports Chinese and English, light and dark modes, and Material Design 3 and Aurora themes. Some features require LSPosed. Availability depends on the game, device, and version.
 
-| Game | Features |
+### Neverness to Everness
+
+- **Rendering and frame rate** Set the internal render scale from 0.35× to 3.5× and adjust the frame-rate limit, anti-aliasing, sharpening, and color settings.
+- **Graphics and scene settings** Tune view distance, foliage, textures, materials, shadows, and post-processing separately. Adjust city NPC and vehicle density.
+- **Supported clients** Detects mainland official, Bilibili, Taiwan, and global installations and selects the appropriate configuration directory.
+- **Configuration management** Initialize, rewrite, or restore configuration files and export diagnostic logs. The app uses `su` through environments such as KernelSU or Magisk, writes files atomically, and locks them as read-only.
+- **Experimental ANF patch** Enable or remove it separately, or remove it when restoring the configuration.
+
+### Other games
+
+| Game | Supported features |
 | --- | --- |
-| Neverness to Everness | Render scale, frame rate, color grading, and traffic density. Separate controls for view distance, foliage, textures, materials, and post-processing. |
-| Azur Promilia | Frame-rate limits and a render resolution boost. |
-| Petit Planet | Frame-rate limits and a render resolution boost. |
-| Arknights: Endfield | Frame-rate limits and render resolution presets. |
-
-For Neverness to Everness, the app detects installations and switches configuration paths for the mainland official, Bilibili, Taiwan, and global clients. It can initialize, rewrite, and restore configuration files, and export logs. It works with `su` environments such as KernelSU or Magisk, writes configuration files atomically, and locks them as read-only. The experimental ANF patch can be toggled separately or removed when restoring settings.
+| Azur Promilia | Frame-rate limits and render resolution boost |
+| Petit Planet | Frame-rate limits and render resolution boost |
+| Arknights: Endfield | Frame-rate limits |
 
 ### Build
 
