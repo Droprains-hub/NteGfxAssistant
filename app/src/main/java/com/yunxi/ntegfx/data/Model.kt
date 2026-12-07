@@ -748,13 +748,6 @@ object ParamSpec {
         ((value.coerceIn(COLOR_MAX_MIN, COLOR_MAX_MAX) * 20f).roundToInt() / 20f)
 }
 
-enum class RenderScaleStatus {
-    PENDING,
-    PROFILE_MISSING,
-    MISMATCH,
-    VERIFIED,
-}
-
 /** 一次检测得到的完整现场信息。 */
 data class ConfigSnapshot(
     val channel: Channel,
@@ -771,7 +764,6 @@ data class ConfigSnapshot(
      * 这是「改了分辨率没反应」的头号原因，所以诊断摘要里要能看到它。
      */
     val deviceProfile: String? = null,
-    val renderScaleStatus: RenderScaleStatus? = null,
     val detail: String? = null,
     val checkedAt: Long = System.currentTimeMillis(),
 )

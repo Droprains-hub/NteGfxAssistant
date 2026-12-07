@@ -164,7 +164,7 @@ fun ConfigScreen(vm: AppViewModel) {
 
     val configStateText = when {
         !installed -> strings.notInstalled
-        snapshot?.state == ConfigState.APPLIED -> snapshot.renderScaleStatus?.let(strings::renderScaleStatus) ?: strings.stateApplied
+        snapshot?.state == ConfigState.APPLIED -> strings.stateApplied
         snapshot?.state == ConfigState.UNKNOWN -> strings.stateUnknown
         else -> strings.initTitle
     }
@@ -284,23 +284,6 @@ fun ConfigScreen(vm: AppViewModel) {
             }
 
             if (initialized) {
-                snapshot?.renderScaleStatus?.let {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            strings.renderScaleStatus(it),
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = vm::recheckRenderScale,
-                            enabled = !vm.checking && !vm.applying,
-                        ) { Text(strings.recheckRenderScale) }
-                    }
-                }
                 Spacer(Modifier.height(20.dp))
                 AdaptiveColumns(
                     leading = {

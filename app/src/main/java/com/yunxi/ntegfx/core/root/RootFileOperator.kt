@@ -36,7 +36,6 @@ data class FileOpResult(
 data class ConfigDirSnapshot(
     val dirExists: Boolean = false,
     val files: Map<String, String?> = emptyMap(),
-    val deviceProfileModifiedAtSeconds: Long? = null,
     val listing: String = "",
     val raw: String = "",
     val error: String? = null,
@@ -153,7 +152,7 @@ class RootFileOperator {
             appendLine("  echo \"@@FILE:${'$'}f\"")
             appendLine("  p=\"$dir/${'$'}f\"")
             appendLine("  if [ -f \"${'$'}p\" ]; then")
-            appendLine("    echo \"@@MT:${'$'}(stat -c %Y \"${'$'}p\" 2>/dev/null)\"")
+            appendLine("    echo \"@@SZ:${'$'}(stat -c %s \"${'$'}p\" 2>/dev/null)\"")
             appendLine("    echo '@@B'")
             appendLine("    if cat \"${'$'}p\" 2>/dev/null; then")
             appendLine("      echo ''; echo '@@E'")
@@ -181,7 +180,6 @@ class RootFileOperator {
 
         val dirExists = raw.contains("@@DIR:1")
         val files = mutableMapOf<String, String?>()
-        var deviceProfileModifiedAtSeconds: Long? = null
         val content = StringBuilder()
         var currentFile: String? = null
         var collecting = false
@@ -194,11 +192,7 @@ class RootFileOperator {
                     collecting = false
                     content.clear()
                 }
-                !collecting && line.startsWith("@@MT:") -> {
-                    if (currentFile == ConfigSchema.FILE_DEVICE) {
-                        deviceProfileModifiedAtSeconds = line.removePrefix("@@MT:").trim().toLongOrNull()
-                    }
-                }
+                line.startsWith("@@SZ:") -> Unit
                 line == "@@NA" -> {
                     currentFile?.let { files.putIfAbsent(it, null) }
                     collecting = false
@@ -229,7 +223,6 @@ class RootFileOperator {
         return ConfigDirSnapshot(
             dirExists = dirExists,
             files = files,
-            deviceProfileModifiedAtSeconds = deviceProfileModifiedAtSeconds,
             listing = listing,
             raw = raw.take(4_000),
             error = readErrors.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "无法读取原配置："),

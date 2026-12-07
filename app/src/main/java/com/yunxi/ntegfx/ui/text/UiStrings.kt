@@ -3,7 +3,6 @@ package com.yunxi.ntegfx.ui.text
 import com.yunxi.ntegfx.data.AzurRegion
 import com.yunxi.ntegfx.data.Channel
 import com.yunxi.ntegfx.data.ConfigState
-import com.yunxi.ntegfx.data.RenderScaleStatus
 import com.yunxi.ntegfx.data.PetitRegion
 import com.yunxi.ntegfx.data.ParamDiff
 import com.yunxi.ntegfx.data.ParamKey
@@ -88,14 +87,7 @@ class UiStrings(val english: Boolean) {
 
     // 状态
     val stateOriginal get() = t("当前为游戏默认配置", "Game defaults")
-    val stateApplied get() = t("已写入", "Config saved")
-    val recheckRenderScale get() = t("重新验证倍率", "Recheck render scale")
-    fun renderScaleStatus(status: RenderScaleStatus): String = when (status) {
-        RenderScaleStatus.PENDING -> t("已写入，启动游戏后验证", "Config saved. Start the game to verify.")
-        RenderScaleStatus.PROFILE_MISSING -> t("游戏选中的档案缺少倍率配置，请重新应用", "The selected game profile has no scale. Reapply settings.")
-        RenderScaleStatus.MISMATCH -> t("倍率与配置不符", "Render scale does not match the config.")
-        RenderScaleStatus.VERIFIED -> t("游戏已下发目标倍率", "The game applied the requested scale.")
-    }
+    val stateApplied get() = t("0", "Applied")
     val stateUnknown get() = t("1", "Unexpected format")
     val stateNoRoot get() = t("需要 Root 权限", "Root required")
     val emptyHint get() = t("未检测到相关文件，请检查权限或隐藏状态", "No config found. Launch the game once first.")
@@ -399,7 +391,7 @@ class UiStrings(val english: Boolean) {
         com.yunxi.ntegfx.data.ApplyStage.WRITE_TEMP -> t("加载中", "Writing temp file")
         com.yunxi.ntegfx.data.ApplyStage.ATOMIC_REPLACE -> t("执行中", "Replacing atomically")
         com.yunxi.ntegfx.data.ApplyStage.LOCK -> t("已确认", "Locking read-only")
-        com.yunxi.ntegfx.data.ApplyStage.VERIFY_RESULT -> t("校验写入", "Verifying files")
+        com.yunxi.ntegfx.data.ApplyStage.VERIFY_RESULT -> t("已生效", "Verifying result")
         com.yunxi.ntegfx.data.ApplyStage.DONE -> t("完成", "Done")
         com.yunxi.ntegfx.data.ApplyStage.FAILED -> t("失败", "Failed")
         com.yunxi.ntegfx.data.ApplyStage.IDLE -> t("待机", "Idle")
