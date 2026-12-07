@@ -172,12 +172,18 @@ class GfxRepository(private val context: Context) {
 
         // 上次启动时游戏实际匹配到的机型档案：和写进 DeviceProfiles 的段名对不上，
         // 说明这份配置根本没被执行（分辨率不生效就是这个原因）。
-        val profile = DeviceProfileProbe.probe(channel.logDir)
+        val selection = DeviceProfileProbe.inspect(channel.logDir)
+        val profile = selection?.profile
+        val renderScaleStatus = params?.let {
+            DeviceProfileProbe.renderScaleStatus(
+                selection, deviceText.orEmpty(), it.renderScale, dirSnapshot.deviceProfileModifiedAtSeconds,
+            )
+        }
 
         Logx.i(
             Logx.Module.CONFIG,
             "检测完成",
-            "区服=${channel.pkg} 状态=$state 机型档案=${profile ?: "-"}",
+            "区服=${channel.pkg} 文件状态=$state 机型档案=${profile ?: "-"} 倍率校验=${renderScaleStatus ?: "-"}",
             if (initialized) "渲染倍率=${ConfigCodec.readCvar(deviceText, ConfigSchema.KEY_CONTENT_SCALE)} CVar段数=${ConfigCodec.countCvar(deviceText, ConfigSchema.KEY_CONTENT_SCALE)}"
             else "待初始化=${missing.joinToString(",")}",
         )
@@ -191,6 +197,7 @@ class GfxRepository(private val context: Context) {
             gameVersion = version,
             ownerUid = gameUid(channel),
             deviceProfile = profile,
+            renderScaleStatus = renderScaleStatus,
             detail = when {
                 initialized -> null
                 state == ConfigState.UNKNOWN -> "关键参数异常，请重新初始化"
@@ -256,7 +263,7 @@ class GfxRepository(private val context: Context) {
             params = effective,
             screenWidth = width,
             screenHeight = height,
-            requiredProfiles = listOfNotNull(deviceProfile),
+            requiredProfiles = listOf(deviceProfile ?: DeviceProfileProbe.FALLBACK_PROFILE),
         )
         Logx.i(
             Logx.Module.CONFIG,
@@ -401,7 +408,7 @@ class GfxRepository(private val context: Context) {
             existingDevice,
             effective,
             template = readTemplate(ConfigSchema.FILE_DEVICE),
-            requiredProfiles = listOfNotNull(deviceProfile),
+            requiredProfiles = listOf(deviceProfile ?: DeviceProfileProbe.FALLBACK_PROFILE),
         )
         // 这一段是「分辨率到底会不会生效」的直接证据：段名对不上，写多少条 CVar 都是死的。
         Logx.i(
@@ -479,7 +486,7 @@ class GfxRepository(private val context: Context) {
                     prepareGsr(channel, expected).fold(
                         onSuccess = {
                             committed = true
-                            val baseMessage = if (initializing) "初始化完成" else "配置已生效并锁定"
+                            val baseMessage = if (initializing) "初始化完成" else "配置已写入并锁定"
                             val message = when {
                                 it -> "$baseMessage，已关闭 ANF 补丁以启用 GSR"
                                 anfNote != null -> "$baseMessage；$anfNote"

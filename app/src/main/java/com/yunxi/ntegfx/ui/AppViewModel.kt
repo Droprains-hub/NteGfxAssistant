@@ -401,6 +401,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun recheckRenderScale() {
+        val previous = snapshot?.takeIf { it.channel == channel && it.renderScaleStatus != null } ?: return
+        if (checking || applying) return
+        viewModelScope.launch {
+            checking = true
+            try {
+                val current = repo.detect(previous.channel, root.granted)
+                if (snapshot === previous) {
+                    snapshot = previous.copy(
+                        deviceProfile = current.deviceProfile,
+                        renderScaleStatus = current.renderScaleStatus ?: com.yunxi.ntegfx.data.RenderScaleStatus.PENDING,
+                    )
+                }
+            } finally {
+                checking = false
+            }
+        }
+    }
+
     fun selectChannel(target: Channel) {
         if (channel == target) return
         channel = target
