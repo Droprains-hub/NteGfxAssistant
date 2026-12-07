@@ -1,0 +1,4 @@
+com.yunxi.ntegfx.xposed.NteGuardHook
+com.yunxi.ntegfx.xposed.AzurFpsHook
+com.yunxi.ntegfx.xposed.PetitFpsHook
+com.yunxi.ntegfx.xposed.EndfieldGraphicsHook

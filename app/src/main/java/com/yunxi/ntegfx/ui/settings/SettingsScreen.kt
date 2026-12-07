@@ -3,8 +3,6 @@ package com.yunxi.ntegfx.ui.settings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -27,6 +25,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -34,12 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,12 +57,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yunxi.ntegfx.BuildConfig
-import com.yunxi.ntegfx.R
-import com.yunxi.ntegfx.core.log.Logx
+import com.yunxi.ntegfx.core.LauncherIcon
+import com.yunxi.ntegfx.core.diagnostics.DiagnosticCaptureService
 import com.yunxi.ntegfx.core.net.Announcement
 import com.yunxi.ntegfx.core.net.UpdateCheck
 import com.yunxi.ntegfx.core.net.UpdateInfo
@@ -72,6 +73,7 @@ import com.yunxi.ntegfx.core.prefs.Language
 import com.yunxi.ntegfx.core.prefs.ThemeStyle
 import com.yunxi.ntegfx.ui.AppViewModel
 import com.yunxi.ntegfx.ui.LocalStrings
+import com.yunxi.ntegfx.ui.components.AdaptiveColumns
 import com.yunxi.ntegfx.ui.components.AccentSwatch
 import com.yunxi.ntegfx.ui.components.DividerThin
 import com.yunxi.ntegfx.ui.components.NteCard
@@ -88,20 +90,16 @@ import com.yunxi.ntegfx.ui.theme.Stagger
 import com.yunxi.ntegfx.ui.theme.pressScale
 import com.yunxi.ntegfx.ui.text.Markdown
 import com.yunxi.ntegfx.ui.text.MarkdownText
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.delay
 
 
 private const val URL_SOURCE_CODE = "https://github.com/Droprains-hub/NteGfxAssistant"
-private const val URL_EASTER_EGG = "https://ys.mihoyo.com/"
 
 @Composable
-fun SettingsScreen(vm: AppViewModel) {
+fun SettingsScreen(vm: AppViewModel, diagnosticStatus: DiagnosticCaptureService.Status) {
     val strings = LocalStrings.current
     val context = LocalContext.current
     val settings = vm.settings
@@ -110,29 +108,19 @@ fun SettingsScreen(vm: AppViewModel) {
 
     var showLicenses by remember { mutableStateOf(false) }
     var showDebug by remember { mutableStateOf(false) }
-    var showLogs by remember { mutableStateOf(false) }
-    var showGuide by remember { mutableStateOf(false) }
     var showAnnouncement by remember { mutableStateOf(false) }
     var toast by remember { mutableStateOf<String?>(null) }
 
     var versionClicks by remember { mutableIntStateOf(0) }
     var updateClicks by remember { mutableIntStateOf(0) }
     var lastClickAt by remember { mutableLongStateOf(0L) }
+    var lastEasterEgg by remember { mutableIntStateOf(-1) }
 
     val scroll = rememberScrollState()
 
     // 每次进入设置页都重新拉一次公告，不依赖启动那一次
     LaunchedEffect(Unit) { vm.loadAnnouncement() }
     val collapse by remember { derivedStateOf { (scroll.value / 340f).coerceIn(0f, 1f) } }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip"),
-    ) { uri: Uri? ->
-        if (uri != null) {
-            val ok = exportLogs(context, uri, Logx.listLogFiles())
-            toast = if (ok) strings.exportDone else strings.applyFailed
-        }
-    }
 
     LaunchedEffect(toast) {
         if (toast != null) {
@@ -151,264 +139,291 @@ fun SettingsScreen(vm: AppViewModel) {
             Spacer(Modifier.height(26.dp))
             PageTitle(strings.tabSettings, collapse = collapse)
 
-            Spacer(Modifier.height(18.dp))
-            Stagger(0) { SectionHeader(strings.appearance) }
-            Stagger(0) {
-                NteCard(contentPadding = 16.dp) {
-                    Text(
-                        text = strings.themeStyle,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NteChoiceButton(
-                            label = "MD3",
-                            selected = settings.themeStyle == ThemeStyle.MD3,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setThemeStyle(ThemeStyle.MD3) },
-                        )
-                        NteChoiceButton(
-                            label = strings.themeAurora,
-                            selected = settings.themeStyle == ThemeStyle.AURORA,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setThemeStyle(ThemeStyle.AURORA) },
-                        )
+            when (diagnosticStatus) {
+                DiagnosticCaptureService.Status.IDLE -> Unit
+                DiagnosticCaptureService.Status.RECORDING -> {
+                    TextButton(onClick = { DiagnosticCaptureService.stop(context) }) {
+                        Text(strings.diagnosticStop)
                     }
+                }
+                DiagnosticCaptureService.Status.EXPORTING -> {
+                    Text(strings.diagnosticExporting, modifier = Modifier.padding(vertical = 12.dp))
+                }
+            }
 
-                    AnimatedVisibility(
-                        visible = style != ThemeStyle.MD3,
-                        enter = expandVertically(tween(280)) + fadeIn(tween(220)),
-                        exit = shrinkVertically(tween(200)) + fadeOut(tween(120)),
-                    ) {
-                        Column {
-                            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
+            AdaptiveColumns(
+                leading = {
+                    Stagger(0) { SectionHeader(strings.appearance) }
+                    Stagger(0) {
+                        NteCard(contentPadding = 16.dp) {
                             Text(
-                                text = strings.accentColor,
+                                text = strings.themeStyle,
                                 style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Spacer(Modifier.height(10.dp))
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                NteChoiceButton(
+                                    label = "MD3",
+                                    selected = settings.themeStyle == ThemeStyle.MD3,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setThemeStyle(ThemeStyle.MD3) },
+                                )
+                                NteChoiceButton(
+                                    label = strings.themeAurora,
+                                    selected = settings.themeStyle == ThemeStyle.AURORA,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setThemeStyle(ThemeStyle.AURORA) },
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = style != ThemeStyle.MD3,
+                                enter = expandVertically(tween(280)) + fadeIn(tween(220)),
+                                exit = shrinkVertically(tween(200)) + fadeOut(tween(120)),
                             ) {
-                                AccentSwatch(
-                                    color = Color(0xFFA78BFA),
-                                    selected = settings.accentColor == AccentColor.DEFAULT ||
-                                        settings.accentColor == AccentColor.PURPLE,
-                                    label = strings.accentDefault,
-                                    onClick = { vm.setAccentColor(AccentColor.DEFAULT) },
-                                )
-                                AccentSwatch(
-                                    color = Color(0xFF3B82F6),
-                                    selected = settings.accentColor == AccentColor.BLUE,
-                                    label = strings.accentBlue,
-                                    onClick = { vm.setAccentColor(AccentColor.BLUE) },
-                                )
-                                AccentSwatch(
-                                    color = Color(0xFF22C55E),
-                                    selected = settings.accentColor == AccentColor.GREEN,
-                                    label = strings.accentGreen,
-                                    onClick = { vm.setAccentColor(AccentColor.GREEN) },
-                                )
-                                AccentSwatch(
-                                    color = Color(0xFFF97316),
-                                    selected = settings.accentColor == AccentColor.ORANGE,
-                                    label = strings.accentOrange,
-                                    onClick = { vm.setAccentColor(AccentColor.ORANGE) },
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-                    DividerThin()
-                    Spacer(Modifier.height(14.dp))
-
-                    Text(strings.darkMode, style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NteChoiceButton(
-                            label = strings.followSystem,
-                            selected = settings.darkMode == DarkMode.SYSTEM,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setDarkMode(DarkMode.SYSTEM) },
-                        )
-                        NteChoiceButton(
-                            label = strings.light,
-                            selected = settings.darkMode == DarkMode.LIGHT,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setDarkMode(DarkMode.LIGHT) },
-                        )
-                        NteChoiceButton(
-                            label = strings.dark,
-                            selected = settings.darkMode == DarkMode.DARK,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setDarkMode(DarkMode.DARK) },
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = settings.themeStyle == ThemeStyle.MD3,
-                        enter = expandVertically(tween(240)) + fadeIn(tween(200)),
-                        exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
-                    ) {
-                        Column {
-                            Spacer(Modifier.height(14.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(strings.dynamicColor, style = MaterialTheme.typography.bodyLarge)
+                                Column {
+                                    Spacer(Modifier.height(16.dp))
                                     Text(
-                                        strings.dynamicColorHint,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = strings.accentColor,
+                                        style = MaterialTheme.typography.bodyLarge,
                                     )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        AccentSwatch(
+                                            color = Color(0xFFA78BFA),
+                                            selected = settings.accentColor == AccentColor.DEFAULT ||
+                                                settings.accentColor == AccentColor.PURPLE,
+                                            label = strings.accentDefault,
+                                            onClick = { vm.setAccentColor(AccentColor.DEFAULT) },
+                                        )
+                                        AccentSwatch(
+                                            color = Color(0xFF3B82F6),
+                                            selected = settings.accentColor == AccentColor.BLUE,
+                                            label = strings.accentBlue,
+                                            onClick = { vm.setAccentColor(AccentColor.BLUE) },
+                                        )
+                                        AccentSwatch(
+                                            color = Color(0xFF22C55E),
+                                            selected = settings.accentColor == AccentColor.GREEN,
+                                            label = strings.accentGreen,
+                                            onClick = { vm.setAccentColor(AccentColor.GREEN) },
+                                        )
+                                        AccentSwatch(
+                                            color = Color(0xFFF97316),
+                                            selected = settings.accentColor == AccentColor.ORANGE,
+                                            label = strings.accentOrange,
+                                            onClick = { vm.setAccentColor(AccentColor.ORANGE) },
+                                        )
+                                    }
                                 }
-                                NteSwitch(
-                                    checked = settings.dynamicColor,
-                                    onCheckedChange = { vm.setDynamicColor(it) },
-                                    enabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S,
+                            }
+
+                            Spacer(Modifier.height(16.dp))
+                            DividerThin()
+                            Spacer(Modifier.height(14.dp))
+
+                            Text(strings.darkMode, style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                NteChoiceButton(
+                                    label = strings.followSystem,
+                                    selected = settings.darkMode == DarkMode.SYSTEM,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setDarkMode(DarkMode.SYSTEM) },
+                                )
+                                NteChoiceButton(
+                                    label = strings.light,
+                                    selected = settings.darkMode == DarkMode.LIGHT,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setDarkMode(DarkMode.LIGHT) },
+                                )
+                                NteChoiceButton(
+                                    label = strings.dark,
+                                    selected = settings.darkMode == DarkMode.DARK,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setDarkMode(DarkMode.DARK) },
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = settings.themeStyle == ThemeStyle.MD3,
+                                enter = expandVertically(tween(240)) + fadeIn(tween(200)),
+                                exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+                            ) {
+                                Column {
+                                    Spacer(Modifier.height(14.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(strings.dynamicColor, style = MaterialTheme.typography.bodyLarge)
+                                            Text(
+                                                strings.dynamicColorHint,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        NteSwitch(
+                                            checked = settings.dynamicColor,
+                                            onCheckedChange = { vm.setDynamicColor(it) },
+                                            enabled = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Stagger(1) { SectionHeader(strings.iconChoice) }
+                    Stagger(1) {
+                        NteCard(contentPadding = 12.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                LauncherIconOption(
+                                    icon = LauncherIcon.A,
+                                    label = strings.iconA,
+                                    selected = vm.launcherIcon == LauncherIcon.A,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (!vm.setLauncherIcon(LauncherIcon.A)) toast = strings.iconChangeFailed
+                                    },
+                                )
+                                LauncherIconOption(
+                                    icon = LauncherIcon.B,
+                                    label = strings.iconB,
+                                    selected = vm.launcherIcon == LauncherIcon.B,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (!vm.setLauncherIcon(LauncherIcon.B)) toast = strings.iconChangeFailed
+                                    },
                                 )
                             }
                         }
                     }
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Stagger(1) { SectionHeader(strings.language) }
-            Stagger(1) {
-                NteCard(contentPadding = 16.dp) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NteChoiceButton(
-                            label = strings.followSystem,
-                            selected = settings.language == Language.SYSTEM,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setLanguage(Language.SYSTEM) },
-                        )
-                        NteChoiceButton(
-                            label = strings.simplifiedChinese,
-                            selected = settings.language == Language.ZH,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setLanguage(Language.ZH) },
-                        )
-                        NteChoiceButton(
-                            label = strings.englishLabel,
-                            selected = settings.language == Language.EN,
-                            modifier = Modifier.weight(1f),
-                            onClick = { vm.setLanguage(Language.EN) },
-                        )
+                    Spacer(Modifier.height(20.dp))
+                    Stagger(1) { SectionHeader(strings.language) }
+                    Stagger(1) {
+                        NteCard(contentPadding = 16.dp) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                NteChoiceButton(
+                                    label = strings.followSystem,
+                                    selected = settings.language == Language.SYSTEM,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setLanguage(Language.SYSTEM) },
+                                )
+                                NteChoiceButton(
+                                    label = strings.simplifiedChinese,
+                                    selected = settings.language == Language.ZH,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setLanguage(Language.ZH) },
+                                )
+                                NteChoiceButton(
+                                    label = strings.englishLabel,
+                                    selected = settings.language == Language.EN,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { vm.setLanguage(Language.EN) },
+                                )
+                            }
+                        }
                     }
-                }
-            }
 
-            Spacer(Modifier.height(20.dp))
-            Stagger(2) { SectionHeader(strings.announcement) }
-            Stagger(2) {
-                NteCard(contentPadding = 0.dp) {
-                    val announcement = vm.announcement
-                    SettingRow(
-                        title = when {
-                            vm.announcementLoading -> strings.announcementLoading
-                            vm.announcementFailed -> strings.announcementFailed
-                            announcement != null -> announcement.title
-                            else -> strings.announcementEmpty
-                        },
-                        subtitle = when {
-                            vm.announcementFailed -> strings.announcementRetry
-                            announcement != null -> Markdown.plain(announcement.body).take(48)
-                            else -> null
-                        },
-                        leading = Icons.Filled.Info,
-                        chevron = announcement != null && !vm.announcementLoading,
-                        enabled = !vm.announcementLoading,
-                        onClick = {
-                            if (announcement != null) showAnnouncement = true else vm.loadAnnouncement()
-                        },
-                    )
-                }
-            }
+                    Spacer(Modifier.height(20.dp))
+                    Stagger(2) { SectionHeader(strings.announcement) }
+                    Stagger(2) {
+                        NteCard(contentPadding = 0.dp) {
+                            val announcement = vm.announcement
+                            SettingRow(
+                                title = when {
+                                    vm.announcementLoading -> strings.announcementLoading
+                                    vm.announcementFailed -> strings.announcementFailed
+                                    announcement != null -> announcement.title
+                                    else -> strings.announcementEmpty
+                                },
+                                subtitle = when {
+                                    vm.announcementFailed -> strings.announcementRetry
+                                    announcement != null -> Markdown.plain(announcement.body).take(48)
+                                    else -> null
+                                },
+                                leading = Icons.Filled.Info,
+                                chevron = announcement != null && !vm.announcementLoading,
+                                enabled = !vm.announcementLoading,
+                                onClick = {
+                                    if (announcement != null) showAnnouncement = true else vm.loadAnnouncement()
+                                },
+                            )
+                        }
+                    }
 
-            Spacer(Modifier.height(20.dp))
-            Stagger(3) { SectionHeader(strings.runningLog) }
-            Stagger(3) {
-                NteCard(contentPadding = 0.dp) {
-                    SettingRow(
-                        title = strings.runningLog,
-                        subtitle = Logx.currentFileName(),
-                        leading = Icons.Filled.Info,
-                        chevron = true,
-                        onClick = { showLogs = true },
-                    )
-                    DividerThin(startInset = 16.dp)
-                    SettingRow(
-                        title = strings.exportLog,
-                        leading = Icons.Filled.Send,
-                        chevron = true,
-                        onClick = {
-                            val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                            exportLauncher.launch("nte-gfx-logs-$stamp.zip")
-                        },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Stagger(4) { SectionHeader(strings.aboutSupport) }
-            Stagger(4) {
-                NteCard(contentPadding = 0.dp) {
-                    AboutHeader(
-                        onClick = {
-                            val now = System.currentTimeMillis()
-                            versionClicks = if (now - lastClickAt < 1500) versionClicks + 1 else 1
-                            lastClickAt = now
-                            if (versionClicks >= 3) {
-                                versionClicks = 0
-                                openUrl(context, URL_EASTER_EGG)
-                            }
-                        },
-                    )
-                    DividerThin(startInset = 16.dp)
-                    SettingRow(
-                        title = strings.guideTitle,
-                        leading = Icons.Filled.Info,
-                        chevron = true,
-                        onClick = { showGuide = true },
-                    )
-                    DividerThin(startInset = 16.dp)
-                    SettingRow(
-                        title = strings.sourceCode,
-                        leading = Icons.Filled.Share,
-                        chevron = true,
-                        onClick = { openUrl(context, URL_SOURCE_CODE) },
-                    )
-                    DividerThin(startInset = 16.dp)
-                    SettingRow(
-                        title = strings.licenses,
-                        leading = Icons.Filled.Warning,
-                        chevron = true,
-                        onClick = { showLicenses = true },
-                    )
-                    DividerThin(startInset = 16.dp)
-                    SettingRow(
-                        title = strings.checkUpdate,
-                        subtitle = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                        leading = Icons.Filled.Refresh,
-                        chevron = true,
-                        onClick = {
-                            val now = System.currentTimeMillis()
-                            updateClicks = if (now - lastClickAt < 1500) updateClicks + 1 else 1
-                            lastClickAt = now
-                            if (updateClicks >= 3) {
-                                updateClicks = 0
-                                showDebug = true
-                            } else {
-                                vm.checkUpdate(manual = true)
-                            }
-                        },
-                    )
-                }
-            }
+                },
+                trailing = {
+                    Stagger(4) { SectionHeader(strings.aboutSupport) }
+                    Stagger(4) {
+                        NteCard(contentPadding = 0.dp) {
+                            AboutHeader(
+                                icon = vm.launcherIcon,
+                                onClick = {
+                                    val now = System.currentTimeMillis()
+                                    versionClicks = if (now - lastClickAt < 1500) versionClicks + 1 else 1
+                                    lastClickAt = now
+                                    if (versionClicks >= 3) {
+                                        versionClicks = 0
+                                        var index = kotlin.random.Random.nextInt(EASTER_EGGS.size)
+                                        if (index == lastEasterEgg) {
+                                            index = (index + 1) % EASTER_EGGS.size
+                                        }
+                                        lastEasterEgg = index
+                                        val egg = EASTER_EGGS[index]
+                                        // 随机到这款游戏：设备装了就直接打开游戏，没装才打开官网。
+                                        val gameIntent = egg.launchIntent(context)
+                                        val launched = gameIntent != null &&
+                                            runCatching { context.startActivity(gameIntent) }.isSuccess
+                                        if (!launched) {
+                                            openUrl(context, egg.url)
+                                        }
+                                    }
+                                },
+                            )
+                            DividerThin(startInset = 16.dp)
+                            SettingRow(
+                                title = strings.sourceCode,
+                                leading = Icons.Filled.Share,
+                                chevron = true,
+                                onClick = { openUrl(context, URL_SOURCE_CODE) },
+                            )
+                            DividerThin(startInset = 16.dp)
+                            SettingRow(
+                                title = strings.licenses,
+                                leading = Icons.Filled.Warning,
+                                chevron = true,
+                                onClick = { showLicenses = true },
+                            )
+                            DividerThin(startInset = 16.dp)
+                            SettingRow(
+                                title = strings.checkUpdate,
+                                subtitle = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                leading = Icons.Filled.Refresh,
+                                chevron = true,
+                                onClick = {
+                                    val now = System.currentTimeMillis()
+                                    updateClicks = if (now - lastClickAt < 1500) updateClicks + 1 else 1
+                                    lastClickAt = now
+                                    if (updateClicks >= 3) {
+                                        updateClicks = 0
+                                        showDebug = true
+                                    } else {
+                                        vm.checkUpdate(manual = true)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                },
+            )
 
             Spacer(Modifier.height(40.dp))
         }
@@ -427,14 +442,6 @@ fun SettingsScreen(vm: AppViewModel) {
 
     if (showDebug) {
         DebugDialog(vm, onDismiss = { showDebug = false })
-    }
-
-    if (showLogs) {
-        LogsDialog(vm, onDismiss = { showLogs = false })
-    }
-
-    if (showGuide) {
-        GuideDialog(onDismiss = { showGuide = false })
     }
 
     vm.announcement?.let { announcement ->
@@ -460,7 +467,44 @@ fun SettingsScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun AboutHeader(onClick: () -> Unit) {
+private fun LauncherIconOption(
+    icon: LauncherIcon,
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) colors.secondaryContainer else colors.surfaceContainer)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Image(
+            painter = painterResource(icon.artwork),
+            contentDescription = null,
+            modifier = Modifier.size(56.dp),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            RadioButton(selected = selected, onClick = null, modifier = Modifier.size(18.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (selected) colors.onSecondaryContainer else colors.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AboutHeader(icon: LauncherIcon, onClick: () -> Unit) {
     val strings = LocalStrings.current
     Row(
         modifier = Modifier
@@ -470,7 +514,7 @@ private fun AboutHeader(onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Image(
-            painter = painterResource(R.drawable.app_icon),
+            painter = painterResource(icon.artwork),
             contentDescription = null,
             modifier = Modifier
                 .size(56.dp)
@@ -554,58 +598,6 @@ private fun DebugDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     )
 }
 
-@Composable
-private fun LogsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
-    val strings = LocalStrings.current
-    val tail = remember { vm.logTail() }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.runningLog) },
-        text = {
-            Column(
-                Modifier
-                    .height(320.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Text(
-                    tail.ifBlank { "-" },
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                    ),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.close) } },
-    )
-}
-
-@Composable
-private fun GuideDialog(onDismiss: () -> Unit) {
-    val strings = LocalStrings.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(strings.guideTitle) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                strings.guideSteps.forEachIndexed { index, step ->
-                    Row(verticalAlignment = Alignment.Top) {
-                        Text(
-                            "${index + 1}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .width(20.dp)
-                                .padding(top = 2.dp),
-                        )
-                        Text(step, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(strings.gotIt) } },
-    )
-}
-
 /** 公告详情：Markdown 渲染正文，带可选跳转按钮。 */
 @Composable
 private fun AnnouncementDialog(
@@ -675,18 +667,6 @@ private fun openUrl(context: Context, url: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
-
-private fun exportLogs(context: Context, uri: Uri, files: List<File>): Boolean = runCatching {
-    context.contentResolver.openOutputStream(uri)?.use { output ->
-        ZipOutputStream(output).use { zip ->
-            files.forEach { file ->
-                zip.putNextEntry(ZipEntry(file.name))
-                file.inputStream().use { it.copyTo(zip) }
-                zip.closeEntry()
-            }
-        }
-    } != null
-}.getOrDefault(false)
 
 private fun formatTime(timestamp: Long): String {
     if (timestamp <= 0L) return "-"

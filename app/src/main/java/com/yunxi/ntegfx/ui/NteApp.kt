@@ -1,9 +1,17 @@
 package com.yunxi.ntegfx.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,28 +24,39 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -45,6 +64,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -55,9 +75,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -70,20 +95,27 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yunxi.ntegfx.BuildConfig
+import com.yunxi.ntegfx.core.diagnostics.DiagnosticCaptureService
 import com.yunxi.ntegfx.core.prefs.Language
 import com.yunxi.ntegfx.core.prefs.ThemeStyle
 import com.yunxi.ntegfx.ui.config.ConfigScreen
+import com.yunxi.ntegfx.ui.config.GameSettingsScreen
+import com.yunxi.ntegfx.ui.components.LocalTabletLayout
 import com.yunxi.ntegfx.ui.home.HomeScreen
-import com.yunxi.ntegfx.ui.onboarding.OnboardingScreen
 import com.yunxi.ntegfx.ui.settings.SettingsScreen
 import com.yunxi.ntegfx.ui.text.UiStrings
 import com.yunxi.ntegfx.ui.theme.AuroraBackdrop
 import com.yunxi.ntegfx.ui.theme.BackdropStyle
+import com.yunxi.ntegfx.ui.theme.LocalNteDimens
 import com.yunxi.ntegfx.ui.theme.LocalNteFeatures
 import com.yunxi.ntegfx.ui.theme.LocalNteStyle
 import com.yunxi.ntegfx.ui.theme.NteAnimatedDialog
@@ -106,7 +138,14 @@ import androidx.compose.material.icons.filled.Refresh
 
 val LocalStrings = staticCompositionLocalOf { UiStrings(false) }
 
-enum class Tab { HOME, CONFIG, SETTINGS }
+enum class Tab { HOME, CONFIG, GAME, SETTINGS }
+
+private data class DiagnosticRequest(val targetPkg: String, val appState: String, val feedback: String)
+
+private val diagnosticRequestSaver = listSaver<DiagnosticRequest?, String>(
+    save = { request -> request?.let { listOf(it.targetPkg, it.appState, it.feedback) }.orEmpty() },
+    restore = { values -> DiagnosticRequest(values[0], values[1], values[2]) },
+)
 
 @Composable
 fun buildStrings(language: Language): UiStrings {
@@ -120,13 +159,9 @@ fun buildStrings(language: Language): UiStrings {
 }
 
 @Composable
-fun NteApp(vm: AppViewModel = viewModel()) {
-    val settings = vm.settings
+fun NteApp(vm: AppViewModel = viewModel()) {    val settings = vm.settings
     val dark = resolveDarkMode(settings.darkMode)
     val strings = buildStrings(settings.language)
-    val context = LocalContext.current
-    val skipOnboarding = BuildConfig.DEBUG &&
-        (context.findActivity()?.intent?.getBooleanExtra("skip_onboarding", false) == true)
 
     NteTheme(
         style = settings.themeStyle,
@@ -186,15 +221,9 @@ fun NteApp(vm: AppViewModel = viewModel()) {
                         }
                         .background(if (aurora) Color.Transparent else MaterialTheme.colorScheme.background),
                 ) {
-                    if (!settings.onboardingDone && !skipOnboarding) {
-                        OnboardingScreen(vm)
-                    } else {
-                        MainScaffold(vm)
-                    }
+                    MainScaffold(vm)
                 }
-                if (settings.onboardingDone || skipOnboarding) {
-                    GlobalPrompts(vm)
-                }
+                GlobalPrompts(vm)
             }
         }
     }
@@ -361,13 +390,59 @@ private fun launchUrl(context: Context, url: String) {
 private fun MainScaffold(vm: AppViewModel) {
     val strings = LocalStrings.current
     val features = LocalNteFeatures.current
-    var tab by remember { mutableStateOf(Tab.HOME) }
-    var pendingTab by remember { mutableStateOf<Tab?>(null) }
+    val context = LocalContext.current
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var pendingTab by rememberSaveable { mutableStateOf<Tab?>(null) }
     val snackbar = remember { SnackbarHostState() }
+
+    // ---------------------------------------------------------- 隐藏诊断日志入口
+    // 设置 Tab 在 5 秒内连点 7 次触发；普通单击设置页也会计数一次，正常使用不会误触。
+    var diagTapCount by remember { mutableIntStateOf(0) }
+    var diagTapFirstAt by remember { mutableLongStateOf(0L) }
+    var showDiagnosticFeedback by rememberSaveable { mutableStateOf(false) }
+    var diagnosticFeedback by rememberSaveable { mutableStateOf("") }
+    var pendingDiagnostic by rememberSaveable(stateSaver = diagnosticRequestSaver) {
+        mutableStateOf<DiagnosticRequest?>(null)
+    }
+    val diagnosticStatus by DiagnosticCaptureService.status.collectAsState()
+
+    fun startDiagnosticCapture(request: DiagnosticRequest) {
+        runCatching {
+            DiagnosticCaptureService.start(context, request.targetPkg, request.appState, request.feedback)
+        }.onFailure {
+            Toast.makeText(context, strings.diagnosticStartFailed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val diagNotificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        val request = pendingDiagnostic
+        pendingDiagnostic = null
+        if (request != null) startDiagnosticCapture(request)
+    }
+
+    fun recordSettingsTap() {
+        val now = SystemClock.elapsedRealtime()
+        if (diagTapFirstAt == 0L || now - diagTapFirstAt > 5_000L) {
+            diagTapFirstAt = now
+            diagTapCount = 1
+            return
+        }
+        diagTapCount += 1
+        if (diagTapCount < 7) return
+        diagTapCount = 0
+        diagTapFirstAt = 0L
+        if (DiagnosticCaptureService.status.value == DiagnosticCaptureService.Status.IDLE &&
+            pendingDiagnostic == null
+        ) {
+            showDiagnosticFeedback = true
+        }
+    }
 
     fun switchTo(target: Tab) {
         if (target == tab) return
-        if (tab == Tab.CONFIG && vm.dirtyCount > 0) {
+        if ((tab == Tab.CONFIG || tab == Tab.GAME) && vm.dirtyCount > 0) {
             pendingTab = target
         } else {
             tab = target
@@ -375,6 +450,12 @@ private fun MainScaffold(vm: AppViewModel) {
     }
 
     BackHandler(enabled = tab != Tab.HOME) { switchTo(Tab.HOME) }
+
+    // 「游戏设置」只属于异环；切到蓝色星原/星布谷地时自动离开并禁用入口。
+    val gameTabEnabled = vm.channel.usesIni
+    LaunchedEffect(vm.channel) {
+        if (tab == Tab.GAME && !vm.channel.usesIni) tab = Tab.CONFIG
+    }
 
     LaunchedEffect(vm.message) {
         val msg = vm.message
@@ -384,36 +465,71 @@ private fun MainScaffold(vm: AppViewModel) {
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = if (features.backdrop == BackdropStyle.AURORA) Color.Transparent else MaterialTheme.colorScheme.background,
-        bottomBar = { NteBottomBar(current = tab, onSelect = { switchTo(it) }) },
-    ) { padding ->
-        Box(
-            Modifier
-                .fillMaxSize()
-                .padding(padding),
+    fun selectTab(target: Tab) {
+        if (target == Tab.SETTINGS) recordSettingsTap()
+        if (target == Tab.GAME && !vm.channel.usesIni) {
+            Toast.makeText(context, strings.gameTabUnsupported, Toast.LENGTH_SHORT).show()
+        } else {
+            switchTo(target)
+        }
+    }
+
+    val dimens = LocalNteDimens.current
+    BoxWithConstraints(
+        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+    ) {
+        val tablet = maxWidth >= 600.dp
+        val wideSidebar = maxWidth >= 1000.dp
+        CompositionLocalProvider(
+            LocalTabletLayout provides tablet,
+            LocalNteDimens provides if (tablet) dimens.copy(pagePadding = 24.dp) else dimens,
         ) {
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = {
-                    val forward = targetState.ordinal > initialState.ordinal
-                    val direction = if (forward) 1 else -1
-                    (
-                        fadeIn(tween(260)) +
-                            slideInHorizontally(tween(340)) { it / 10 * direction } +
-                            scaleIn(tween(340), initialScale = 0.975f)
-                        ).togetherWith(
-                        fadeOut(tween(150)) +
-                            slideOutHorizontally(tween(220)) { -it / 14 * direction },
-                    )
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbar) },
+                containerColor = if (features.backdrop == BackdropStyle.AURORA) {
+                    Color.Transparent
+                } else {
+                    MaterialTheme.colorScheme.background
                 },
-                label = "tab",
-            ) { current ->
-                when (current) {
-                    Tab.HOME -> HomeScreen(vm, onOpenConfig = { switchTo(Tab.CONFIG) })
-                    Tab.CONFIG -> ConfigScreen(vm)
-                    Tab.SETTINGS -> SettingsScreen(vm)
+                bottomBar = {
+                    if (!tablet) NteBottomBar(tab, gameTabEnabled, ::selectTab)
+                },
+            ) { padding ->
+                Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                    if (tablet) {
+                        NteSidebar(tab, gameTabEnabled, wideSidebar, vm.launcherIcon.artwork, ::selectTab)
+                    }
+
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                        AnimatedContent(
+                            targetState = tab,
+                            modifier = if (tablet) Modifier.widthIn(max = 1160.dp).fillMaxSize() else Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                                (
+                                    fadeIn(tween(260)) +
+                                        slideInHorizontally(tween(340)) { it / 10 * direction } +
+                                        scaleIn(tween(340), initialScale = 0.975f)
+                                    ).togetherWith(
+                                    fadeOut(tween(150)) +
+                                        slideOutHorizontally(tween(220)) { -it / 14 * direction },
+                                )
+                            },
+                            label = "tab",
+                        ) { current ->
+                            val narrowConfig = tablet && current == Tab.CONFIG && !vm.channel.usesIni
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                Box(if (narrowConfig) Modifier.widthIn(max = 720.dp).fillMaxSize() else Modifier.fillMaxSize()) {
+                                    when (current) {
+                                        Tab.HOME -> HomeScreen(vm, onOpenConfig = { switchTo(Tab.CONFIG) })
+                                        Tab.CONFIG -> ConfigScreen(vm)
+                                        Tab.GAME -> GameSettingsScreen(vm)
+                                        Tab.SETTINGS -> SettingsScreen(vm, diagnosticStatus)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -437,18 +553,153 @@ private fun MainScaffold(vm: AppViewModel) {
             },
         )
     }
+
+    if (showDiagnosticFeedback && pending == null) {
+        fun dismissFeedback() {
+            showDiagnosticFeedback = false
+            diagnosticFeedback = ""
+        }
+        AlertDialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+            ),
+            title = { Text(strings.diagnosticFeedbackTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(strings.diagnosticFeedbackHint)
+                    OutlinedTextField(
+                        value = diagnosticFeedback,
+                        onValueChange = { diagnosticFeedback = it.take(4_000) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 6,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = diagnosticFeedback.isNotBlank(),
+                    onClick = {
+                        val request = DiagnosticRequest(vm.currentPkg, vm.deviceSummary(), diagnosticFeedback)
+                        dismissFeedback()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            pendingDiagnostic = request
+                            diagNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            startDiagnosticCapture(request)
+                        }
+                    },
+                ) { Text(strings.next) }
+            },
+            dismissButton = { TextButton(onClick = { dismissFeedback() }) { Text(strings.close) } },
+        )
+    }
 }
 
 @Composable
-private fun NteBottomBar(current: Tab, onSelect: (Tab) -> Unit) {
-    val strings = LocalStrings.current
+private fun tabItems() = with(LocalStrings.current) {
+    listOf(
+        Triple(Tab.HOME, tabHome, Icons.Filled.Home),
+        Triple(Tab.CONFIG, tabConfig, Icons.Filled.Build),
+        Triple(Tab.GAME, tabGameSettings, Icons.Filled.PlayArrow),
+        Triple(Tab.SETTINGS, tabSettings, Icons.Filled.Settings),
+    )
+}
+
+@Composable
+private fun NteSidebar(
+    current: Tab,
+    gameEnabled: Boolean,
+    expanded: Boolean,
+    @DrawableRes iconRes: Int,
+    onSelect: (Tab) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val aurora = LocalNteFeatures.current.backdrop == BackdropStyle.AURORA
+    Surface(
+        modifier = Modifier
+            .width(if (expanded) 192.dp else 82.dp)
+            .fillMaxHeight()
+            .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
+        shape = RoundedCornerShape(26.dp),
+        color = colors.surfaceContainer.copy(alpha = if (aurora) 0.86f else 1f),
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = 0.65f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = if (expanded) 12.dp else 5.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(16.dp)),
+            )
+            Spacer(Modifier.height(20.dp))
+            Column(
+                modifier = Modifier.selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                tabItems().forEach { (target, label, icon) ->
+                    val selected = target == current
+                    val tint = when {
+                        target == Tab.GAME && !gameEnabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
+                        selected -> colors.onPrimaryContainer
+                        else -> colors.onSurfaceVariant
+                    }
+                    val itemModifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(17.dp))
+                        .background(if (selected) colors.primaryContainer else Color.Transparent)
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(target) })
+                    if (expanded) {
+                        Row(
+                            itemModifier.heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                            Text(label, color = tint, style = MaterialTheme.typography.labelLarge)
+                        }
+                    } else {
+                        Column(
+                            itemModifier.heightIn(min = 56.dp).padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                            Text(
+                                label,
+                                color = tint,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NteBottomBar(
+    current: Tab,
+    gameEnabled: Boolean,
+    onSelect: (Tab) -> Unit,
+) {
     val style = LocalNteStyle.current
     val features = LocalNteFeatures.current
-    val items = listOf(
-        Triple(Tab.HOME, strings.tabHome, Icons.Filled.Home),
-        Triple(Tab.CONFIG, strings.tabConfig, Icons.Filled.Build),
-        Triple(Tab.SETTINGS, strings.tabSettings, Icons.Filled.Settings),
-    )
+    val items = tabItems()
 
     if (style == ThemeStyle.MD3) {
         NavigationBar(
@@ -457,17 +708,23 @@ private fun NteBottomBar(current: Tab, onSelect: (Tab) -> Unit) {
         ) {
             items.forEach { (target, label, icon) ->
                 val selected = current == target
+                val enabled = target != Tab.GAME || gameEnabled
+                val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                 NavigationBarItem(
                     selected = selected,
                     onClick = { onSelect(target) },
                     icon = { Icon(icon, contentDescription = label) },
                     label = { Text(label) },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedIconColor = if (enabled) MaterialTheme.colorScheme.onPrimaryContainer else muted,
+                        selectedTextColor = if (enabled) MaterialTheme.colorScheme.primary else muted,
+                        unselectedIconColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else muted,
+                        unselectedTextColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else muted,
+                        indicatorColor = if (enabled) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            Color.Transparent
+                        },
                     ),
                 )
             }
@@ -529,6 +786,7 @@ private fun NteBottomBar(current: Tab, onSelect: (Tab) -> Unit) {
                         label = label,
                         icon = icon,
                         selected = current == target,
+                        enabled = target != Tab.GAME || gameEnabled,
                         modifier = Modifier.weight(1f),
                         onClick = { onSelect(target) },
                     )
@@ -543,18 +801,23 @@ private fun NteTabItem(
     label: String,
     icon: ImageVector,
     selected: Boolean,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val style = LocalNteStyle.current
     val interaction = remember { MutableInteractionSource() }
     val tint by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            selected -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
         animationSpec = tween(220),
         label = "tabTint",
     )
     val indicator by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
+        targetValue = if (selected && enabled) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 620f),
         label = "tabIndicator",
     )
@@ -562,6 +825,12 @@ private fun NteTabItem(
         targetValue = if (selected) 1.06f else 1f,
         animationSpec = spring(dampingRatio = 0.42f, stiffness = 700f),
         label = "tabIconScale",
+    )
+    // 选中时图标先上跳一点再落回，切换 Tab 有回弹感
+    val iconLift by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selected) -1.5f else 0f,
+        animationSpec = spring(dampingRatio = 0.34f, stiffness = 620f),
+        label = "tabIconLift",
     )
 
     Column(
@@ -608,6 +877,7 @@ private fun NteTabItem(
                     .graphicsLayer {
                         scaleX = iconScale
                         scaleY = iconScale
+                        translationY = iconLift
                     },
             )
         }

@@ -49,7 +49,6 @@ object ConfigSchema {
     const val KEY_SHARPEN = "Graphics_Sharpen"
 
     const val KEY_FRAME_RATE = "FrameRateLimit"
-    const val KEY_VSYNC = "bUseVSync"
     const val KEY_DYNAMIC_RES = "bUseDynamicResolution"
     const val KEY_SCREEN_PERCENT = "ScreenPercentage"
     const val KEY_RES_X = "ResolutionSizeX"
@@ -62,6 +61,36 @@ object ConfigSchema {
      * 它独立于画质预设，不受 `GraphicQualityLevel` 覆盖。
      */
     const val KEY_NPC_QUALITY = "NPCQuality"
+
+    // ------------------------------------------------ 游戏设置（非画质，2026-12-01 实测）
+    const val KEY_CAMERA_SHAKE = "bCameraShake"
+    const val KEY_DAMAGE_FLOATS = "bOpenDamageFloatsWidget"
+    const val KEY_NPC_DIALOG_MARK = "bNpcCanDialogMarkShow"
+    const val KEY_PLAYER_BUFFER = "bOpenPlayerBufferList"
+    const val KEY_MONSTER_BUFFER = "bOpenMonsterBufferList"
+    const val KEY_LOCK_DIRECTION = "LockDirectionCondition"
+    const val KEY_MANUAL_LOCK = "bShowManualLockButton"
+    const val KEY_AIM_ASSIST = "bEnableAimAssist"
+    const val KEY_CLIMB_ONLY_FALLING = "bCanClimbOnlyWhenFallingInCombat"
+    const val KEY_JOYSTICK_MODE = "JoyStickMode"
+    const val KEY_RESET_CAMERA_LOCK = "bResetCameraWhenLockTarget"
+    const val KEY_AUTO_MODIFY_CAMERA = "bAutoModifyCameraWhileRunning"
+    const val KEY_SEMI_AUTO_THROTTLE = "bSemiAutoThrottle"
+    const val KEY_AUTO_DRIVING_CAMERA = "bAutoDrivingAdjustCamera"
+    const val KEY_SURROUND_SOUND = "SurroundSound"
+    const val KEY_AUDIO_CULTURE = "AudioCulture"
+
+    // ------------------------------------------------ 内存与纹理
+    const val KEY_STREAMING_POOL = "r.Streaming.PoolSize"
+    const val KEY_STREAMING_FIXED_POOL = "r.Streaming.UseFixedPoolSize"
+    const val KEY_STREAMING_TEMP_MEMORY = "r.Streaming.MaxTempMemoryAllowed"
+    const val KEY_STREAMING_SCREEN_SIZE = "r.Streaming.MaxEffectiveScreenSize"
+    const val KEY_STREAMING_DROP_MIPS = "r.Streaming.DropMips"
+    const val KEY_STREAMING_MIP_BIAS = "r.Streaming.MipBias"
+
+    /** 抗锯齿关闭时要把这两个 CVar 压成 0，只改设置项不一定生效。 */
+    const val KEY_AA_CVAR = "r.AntiAliasingMethod"
+    const val KEY_MOBILE_AA_CVAR = "r.Mobile.AntiAliasing"
     const val KEY_BRIGHTNESS = "BrightnessSetting"
     const val KEY_AA_METHOD = "MobileAAMethod"
 
@@ -92,11 +121,27 @@ object ConfigSchema {
     /** ANF 的总闸门 CVar 所在段。游戏自身从不注册它，必须由外部 ini 造出来。 */
     const val SECTION_CONSOLE_VARS = "ConsoleVariables"
 
+    /**
+     * `[SystemSettings]` 段的 CVar 在**设备档案之后**应用，可以覆盖 DeviceProfiles 里的值。
+     *
+     * 这是给 Mali / Immortalis（天玑）机型兜底用的：那些机型的 GPU 名字
+     * （如 Immortalis-G925）匹配不到我们 DeviceProfiles 里的任何段，
+     * 档案里的分辨率设置根本不会执行；而 `[ConsoleVariables]` 应用得更早，
+     * 会被游戏自带档案里的值覆盖回去。实测 `[SystemSettings]` 优先级最高。
+     */
+    const val SECTION_SYSTEM_SETTINGS = "SystemSettings"
+
     /** 缺失时 SupportSR() 恒返回 0，UI 选项不会出现。 */
     const val KEY_AIFF_ALLOWED = "r.AIFF.Runtime.Allowed"
 
     /** 缺失时 ApplyANFSR() 会提前返回并把 bANFSR 写回 False。 */
     const val KEY_AIFF_ENABLED = "r.AIFF.Enabled"
+
+    /**
+     * ANF 插帧的实际开关。游戏设置里「ANF 插帧」那一行读的就是它
+     * （不是 bANFFRC），以前没写这个键，所以插帧开关在游戏里没有对应效果。
+     */
+    const val KEY_AIFF_FRC_ENABLE = "r.AIFF.FRC.Enable"
 
     /** 全局渲染分辨率百分比。写进 [SECTION_CONSOLE_VARS] 作为设备档案之外的兜底。 */
     const val KEY_R_SCREEN_PERCENT_GLOBAL = "r.ScreenPercentage"
@@ -104,9 +149,74 @@ object ConfigSchema {
     /** 同上，作用于 GameViewport 的次级百分比。 */
     const val KEY_R_SECONDARY_PERCENT_GLOBAL = "r.SecondaryScreenPercentage.GameViewport"
 
+    // ------------------------------------------------------------ 距离增强
+    // 这 6 个 CVar 游戏自己不管（不在它的画质设置里），所以写进
+    // [SECTION_CONSOLE_VARS] 能留下来。实测中等档常驻内存 +2.2 GB。
+
+    /** 视野距离：整体缩放每个物体的最大绘制距离。 */
+    const val KEY_R_VIEW_DISTANCE = "r.ViewDistanceScale"
+
+    /** 植被 LOD 切换距离，越大远处树保持高模越久。 */
+    const val KEY_FOLIAGE_LOD = "foliage.LODDistanceScale"
+
+    /** 草地剔除距离，越大草地铺得越远。 */
+    const val KEY_GRASS_CULL = "grass.CullDistanceScale"
+
+    /** 静态网格 LOD 选择距离，**越小越清晰**。 */
+    const val KEY_STATIC_MESH_LOD = "r.StaticMeshLODDistanceScale"
+
+    /** World Partition 的 HLOD 加载范围，越大远景建筑越晚变糊。 */
+    const val KEY_HLOD_RANGE = "wp.Runtime.HLODLoadingRangeScale"
+
+    /** World Partition 的网格加载范围，越大周围预加载的 cell 越多。 */
+    const val KEY_GRID_RANGE = "wp.Runtime.GridLoadingRangeScale"
+
+    /** 植被密度，越大草木越密（与 LOD 距离是两个独立维度）。 */
+    const val KEY_FOLIAGE_DENSITY = "foliage.DensityScale"
+
+    /** 草地密度（LandscapeGrass）。官方植被质量档同时下发这两颗键，只写 foliage 那颗草地不会变。 */
+    const val KEY_GRASS_DENSITY = "grass.DensityScale"
+
+    /** 角色网格 LOD 半径缩放，越大远处角色越晚降级。 */
+    const val KEY_SKEL_LOD_RADIUS = "r.SkeletalMeshLODRadiusScale"
+
+    // ------------------------------------------------------------ 阴影质量（0 关 / 1 低 / 2 中 / 3 高）
+    const val KEY_SHADOW_MAX_RESOLUTION = "r.Shadow.MaxResolution"
+    const val KEY_SHADOW_MAX_CSM_RESOLUTION = "r.Shadow.MaxCSMResolution"
+    const val KEY_SHADOW_DISTANCE_SCALE = "r.Shadow.DistanceScale"
+    const val KEY_SHADOW_RADIUS_THRESHOLD = "r.Shadow.RadiusThreshold"
+
+    // ------------------------------------------------------------ 反射质量（0 关 / 1 低 / 2 中 / 3 高）
+    const val KEY_SSR_QUALITY = "r.SSR.Quality"
+    const val KEY_SSGI_QUALITY = "r.SSGI.Quality"
+    const val KEY_REFLECTION_CAPTURE_RES = "r.ReflectionCaptureResolution"
+
+    /**
+     * SSR 允许出反射的最大粗糙度。官方工程设置是 0.4，意味着只有很光滑的表面才有屏幕空间反射；
+     * 提到 0.7~1.0 后路面、墙面、植物等粗糙表面都会出现反射，这是「反射太弱」的主因。
+     */
+    const val KEY_SSR_MAX_ROUGHNESS = "r.SSR.MaxRoughness"
+
+    /** 反射去噪器重建采样数。默认 8，越大反射越干净、抖动越少，代价是 GPU 开销。 */
+    const val KEY_REFLECTION_DENOISER_SAMPLES = "r.Reflections.Denoiser.ReconstructionSamples"
+
+    /** SSR 的可变速率着色等级。默认 2（按屏幕区域降采样），0=全分辨率，反射边缘不发糊。 */
+    const val KEY_VRS_SSR = "r.VRS.SSR"
+
+    /** 天空光反射立方图分辨率。官方 128，越大金属/水面上的环境反射越清晰。 */
+    const val KEY_SKYLIGHT_CUBEMAP_RES = "r.SkyLight.CubemapMaxResolution"
+
     const val FILE_GAME_USER = "GameUserSettings.ini"
     const val FILE_DEVICE = "DeviceProfiles.ini"
     const val FILE_ENGINE = "Engine.ini"
+
+    /**
+     * DeviceProfiles.ini 的段名固定是 `<ProfileName> DeviceProfile`。
+     *
+     * 游戏日志里打印的是不带后缀的 ProfileName（`Selected Device Profile: [Android_Mali_G9xx]`），
+     * 补段时必须自己拼上这个后缀。
+     */
+    const val SECTION_DEVICE_SUFFIX = " DeviceProfile"
 
     /**
      * 只读锁定的目标权限。

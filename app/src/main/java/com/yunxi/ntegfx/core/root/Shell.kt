@@ -47,6 +47,68 @@ object Shell {
     fun runGlobal(command: String, timeoutMs: Long = 15_000L): ShellResult =
         execute(command, timeoutMs, supportsMountMaster())
 
+    /**
+     * 不走 `su -M`。LSPosed 的 lspctl 依赖只有默认 namespace 才可见的 daemon socket，
+     * 在 `-M` 下会直接失败，所以 LSP 探测必须用这一条。
+     */
+    fun runPlain(command: String, timeoutMs: Long = 10_000L): ShellResult =
+        execute(command, timeoutMs, useMountMaster = false)
+
+    /**
+     * 把命令的 stdout 原样写到文件，用于复制 SQLite 等二进制文件。
+     * 不能用 [run]，那条会把 stdout 当 UTF-8 文本拼接，二进制会直接损坏。
+     */
+    fun runToFile(
+        command: String,
+        outFile: File,
+        timeoutMs: Long = 10_000L,
+        useMountMaster: Boolean = false,
+    ): ShellResult {
+        val started = System.currentTimeMillis()
+        var process: Process? = null
+        try {
+            outFile.parentFile?.mkdirs()
+            val wrapped = "sh -c " + quote(command)
+            val argv = if (useMountMaster) arrayOf("su", "-M", "-c", wrapped) else arrayOf("su", "-c", wrapped)
+            process = ProcessBuilder(*argv)
+                .redirectErrorStream(false)
+                .start()
+
+            val err = StringBuilder()
+            val errThread = thread(isDaemon = true, name = "su-file-err") {
+                runCatching {
+                    process.errorStream.bufferedReader().useLines { lines ->
+                        lines.forEach { err.append(it).append('\n') }
+                    }
+                }
+            }
+            outFile.outputStream().use { output ->
+                process.inputStream.copyTo(output, bufferSize = 64 * 1024)
+            }
+            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) process.destroy()
+            errThread.join(400)
+            val code = runCatching { process.exitValue() }.getOrDefault(-1)
+            return ShellResult(
+                command = command,
+                code = if (finished) code else -1,
+                stdout = "",
+                stderr = err.toString(),
+                timedOut = !finished,
+                durationMs = System.currentTimeMillis() - started,
+            )
+        } catch (t: Throwable) {
+            runCatching { process?.destroy() }
+            return ShellResult(
+                command = command,
+                code = -1,
+                stdout = "",
+                stderr = t.message ?: t.javaClass.simpleName,
+                durationMs = System.currentTimeMillis() - started,
+            )
+        }
+    }
+
     private fun supportsMountMaster(): Boolean {
         mountMasterSupported?.let { return it }
         val probe = execute("id", 15_000L, useMountMaster = true)
@@ -123,6 +185,61 @@ object Shell {
     fun readLocal(file: File): String = runCatching {
         if (file.exists() && file.length() <= MAX_TEXT_BYTES) file.readText() else ""
     }.getOrDefault("")
+
+    /**
+     * 二进制流式执行：把子进程 stdout 按块交给 [onChunk]，回调返回 false 可提前终止。
+     *
+     * 用于在设备上扫描几百 MB 的 `.so`（ANF 特征码定位），文本方式读不了。
+     * 不把内容累积到内存，避免 260MB 撑爆堆。
+     */
+    fun runBinary(command: String, timeoutMs: Long, onChunk: (ByteArray, Int) -> Boolean): Boolean {
+        var process: Process? = null
+        try {
+            val wrapped = "sh -c " + quote(command)
+            val argv = if (supportsMountMaster()) {
+                arrayOf("su", "-M", "-c", wrapped)
+            } else {
+                arrayOf("su", "-c", wrapped)
+            }
+            val proc = ProcessBuilder(*argv).redirectErrorStream(false).start()
+            process = proc
+
+            // stderr 必须排空，否则管道写满会把子进程卡死
+            val errDrain = thread(isDaemon = true, name = "su-bin-err") {
+                runCatching { proc.errorStream.use { it.readBytes() } }
+            }
+            val reader = thread(isDaemon = true, name = "su-bin-out") {
+                runCatching {
+                    proc.inputStream.use { input ->
+                        val buf = ByteArray(1 shl 20)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            if (!onChunk(buf, n)) {
+                                // 调用方已经拿到结果，不用再读剩下的字节
+                                proc.destroyForcibly()
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
+            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                reader.join(1_000)
+                errDrain.join(500)
+                return false
+            }
+            reader.join(2_000)
+            errDrain.join(500)
+            return true
+        } catch (t: Throwable) {
+            process?.destroyForcibly()
+            return false
+        }
+    }
 
     const val MAX_TEXT_BYTES = 4L * 1024 * 1024
 }

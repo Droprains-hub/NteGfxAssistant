@@ -8,7 +8,12 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.yunxi.ntegfx.data.AzurFpsOptions
+import com.yunxi.ntegfx.data.AzurRegion
 import com.yunxi.ntegfx.data.Channel
+import com.yunxi.ntegfx.data.EndfieldRegion
+import com.yunxi.ntegfx.data.PetitFpsOptions
+import com.yunxi.ntegfx.data.PetitRegion
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -23,11 +28,6 @@ enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 enum class Language { SYSTEM, ZH, EN }
 
-/**
- * 线上服务端地址。本仓库不内置服务端信息；
- * 自行部署后可在此填写默认地址，或在应用内调试面板覆盖。
- * 留空时公告 / 更新检查 / 匿名上报静默降级，不影响任何本地功能。
- */
 const val DEFAULT_API_BASE_URL = ""
 
 data class AppSettings(
@@ -36,10 +36,20 @@ data class AppSettings(
     val darkMode: DarkMode = DarkMode.SYSTEM,
     val dynamicColor: Boolean = true,
     val language: Language = Language.SYSTEM,
-    val onboardingDone: Boolean = false,
     val skipCountdown: Boolean = false,
     val lastUpdateCheck: Long = 0L,
     val selectedChannel: Channel = Channel.OFFICIAL,
+    val endfieldRegion: EndfieldRegion = EndfieldRegion.OFFICIAL,
+    val azurRegion: AzurRegion = AzurRegion.OFFICIAL,
+    val azurFps: Int = AzurFpsOptions.DEFAULT,
+    /** 蓝色星原渲染分辨率增强开关。 */
+    val azurResolutionBoost: Boolean = false,
+    val petitRegion: PetitRegion = PetitRegion.OFFICIAL,
+    val petitFps: Int = PetitFpsOptions.DEFAULT,
+    /** 选了 60 帧但游戏当时在运行：下次启动/游戏退出后补写 PlayerPrefs。 */
+    val petitPending60: Boolean = false,
+    /** 星布谷地渲染分辨率增强开关。 */
+    val petitResolutionBoost: Boolean = false,
     val apiBaseUrl: String = DEFAULT_API_BASE_URL,
 )
 
@@ -53,10 +63,19 @@ class AppPrefs(private val context: Context) {
         val DARK = stringPreferencesKey("dark_mode")
         val DYNAMIC = booleanPreferencesKey("dynamic_color")
         val LANGUAGE = stringPreferencesKey("language")
-        val ONBOARDING = booleanPreferencesKey("onboarding_done")
-        val SKIP_COUNTDOWN = booleanPreferencesKey("skip_countdown")
+
+        /** 看完引导时记录的版本号，用于「指定版本强制重看」。 */
+            val SKIP_COUNTDOWN = booleanPreferencesKey("skip_countdown")
         val LAST_UPDATE = longPreferencesKey("last_update_check")
         val CHANNEL = stringPreferencesKey("selected_channel")
+        val ENDFIELD_REGION = stringPreferencesKey("endfield_region")
+        val AZUR_REGION = stringPreferencesKey("azur_region")
+        val AZUR_FPS = stringPreferencesKey("azur_fps")
+        val AZUR_RESOLUTION_BOOST = booleanPreferencesKey("azur_resolution_boost")
+        val PETIT_REGION = stringPreferencesKey("petit_region")
+        val PETIT_FPS = stringPreferencesKey("petit_fps")
+        val PETIT_PENDING60 = booleanPreferencesKey("petit_pending60")
+        val PETIT_RESOLUTION_BOOST = booleanPreferencesKey("petit_resolution_boost")
         val API = stringPreferencesKey("api_base_url")
         val DEVICE_UID = stringPreferencesKey("device_uid")
         val SEEN_ANNOUNCEMENT = stringPreferencesKey("seen_announcement_id")
@@ -69,10 +88,22 @@ class AppPrefs(private val context: Context) {
             darkMode = runCatching { DarkMode.valueOf(prefs[Keys.DARK] ?: "") }.getOrDefault(DarkMode.SYSTEM),
             dynamicColor = prefs[Keys.DYNAMIC] ?: true,
             language = runCatching { Language.valueOf(prefs[Keys.LANGUAGE] ?: "") }.getOrDefault(Language.SYSTEM),
-            onboardingDone = prefs[Keys.ONBOARDING] ?: false,
             skipCountdown = prefs[Keys.SKIP_COUNTDOWN] ?: false,
             lastUpdateCheck = prefs[Keys.LAST_UPDATE] ?: 0L,
             selectedChannel = runCatching { Channel.valueOf(prefs[Keys.CHANNEL] ?: "") }.getOrDefault(Channel.OFFICIAL),
+            endfieldRegion = EndfieldRegion.entries.firstOrNull { it.name == prefs[Keys.ENDFIELD_REGION] }
+                ?: EndfieldRegion.OFFICIAL,
+            azurRegion = runCatching { AzurRegion.valueOf(prefs[Keys.AZUR_REGION] ?: "") }
+                .getOrDefault(AzurRegion.OFFICIAL),
+            azurFps = prefs[Keys.AZUR_FPS]?.toIntOrNull()
+                .takeIf { AzurFpsOptions.isValid(it) } ?: AzurFpsOptions.DEFAULT,
+            azurResolutionBoost = prefs[Keys.AZUR_RESOLUTION_BOOST] ?: false,
+            petitRegion = runCatching { PetitRegion.valueOf(prefs[Keys.PETIT_REGION] ?: "") }
+                .getOrDefault(PetitRegion.OFFICIAL),
+            petitFps = prefs[Keys.PETIT_FPS]?.toIntOrNull()
+                .takeIf { PetitFpsOptions.isValid(it) } ?: PetitFpsOptions.DEFAULT,
+            petitPending60 = prefs[Keys.PETIT_PENDING60] ?: false,
+            petitResolutionBoost = prefs[Keys.PETIT_RESOLUTION_BOOST] ?: false,
             apiBaseUrl = prefs[Keys.API]?.takeIf { it.isNotBlank() } ?: DEFAULT_API_BASE_URL,
         )
     }
@@ -87,7 +118,8 @@ class AppPrefs(private val context: Context) {
 
     suspend fun setLanguage(language: Language) = edit { it[Keys.LANGUAGE] = language.name }
 
-    suspend fun setOnboardingDone(done: Boolean) = edit { it[Keys.ONBOARDING] = done }
+
+    /** 引导看完时记录版本号；配合 [BuildConfig] 实现「只有某个版本强制重看」。 */
 
 
     suspend fun setSkipCountdown(skip: Boolean) = edit { it[Keys.SKIP_COUNTDOWN] = skip }
@@ -95,6 +127,27 @@ class AppPrefs(private val context: Context) {
     suspend fun setLastUpdateCheck(time: Long) = edit { it[Keys.LAST_UPDATE] = time }
 
     suspend fun setChannel(channel: Channel) = edit { it[Keys.CHANNEL] = channel.name }
+
+    suspend fun selectEndfield(region: EndfieldRegion) = edit {
+        it[Keys.CHANNEL] = Channel.ENDFIELD.name
+        it[Keys.ENDFIELD_REGION] = region.name
+    }
+
+    suspend fun setAzurRegion(region: AzurRegion) = edit { it[Keys.AZUR_REGION] = region.name }
+
+    suspend fun setAzurFps(fps: Int) = edit { it[Keys.AZUR_FPS] = fps.toString() }
+
+    suspend fun setAzurResolutionBoost(enabled: Boolean) =
+        edit { it[Keys.AZUR_RESOLUTION_BOOST] = enabled }
+
+    suspend fun setPetitRegion(region: PetitRegion) = edit { it[Keys.PETIT_REGION] = region.name }
+
+    suspend fun setPetitFps(fps: Int) = edit { it[Keys.PETIT_FPS] = fps.toString() }
+
+    suspend fun setPetitPending60(pending: Boolean) = edit { it[Keys.PETIT_PENDING60] = pending }
+
+    suspend fun setPetitResolutionBoost(enabled: Boolean) =
+        edit { it[Keys.PETIT_RESOLUTION_BOOST] = enabled }
 
     suspend fun setApiBaseUrl(url: String) = edit { it[Keys.API] = url }
 
