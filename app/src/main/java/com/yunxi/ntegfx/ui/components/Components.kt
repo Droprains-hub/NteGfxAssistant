@@ -1,6 +1,8 @@
 package com.yunxi.ntegfx.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -125,6 +127,7 @@ fun NteCard(
                 },
             )
             .clip(shape)
+            .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f))
             .background(fill)
             .pressScale(onClick = onClick)
             .then(
@@ -154,6 +157,14 @@ fun NteCard(
 @Composable
 fun SectionHeader(text: String, modifier: Modifier = Modifier) {
     val style = LocalNteStyle.current
+    // 章节标题入场：竖条从 0 长到 11dp，文字轻微右移淡入
+    var appeared by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { appeared = true }
+    val grow by animateFloatAsState(
+        targetValue = if (appeared) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.58f, stiffness = 620f),
+        label = "sectionGrow",
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -164,7 +175,7 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
             Box(
                 Modifier
                     .width(3.dp)
-                    .height(11.dp)
+                    .height((11f * grow).dp)
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
@@ -177,7 +188,7 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
             Box(
                 Modifier
                     .width(3.dp)
-                    .height(11.dp)
+                    .height((11f * grow).dp)
                     .clip(CircleShape)
                     .background(SolidColor(MaterialTheme.colorScheme.primary)),
             )
@@ -187,6 +198,10 @@ fun SectionHeader(text: String, modifier: Modifier = Modifier) {
             text = text,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.graphicsLayer {
+                alpha = grow
+                translationX = (1f - grow) * 12f
+            },
         )
     }
 }
@@ -390,7 +405,7 @@ fun KeyValueRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 7.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -400,8 +415,10 @@ fun KeyValueRow(
         )
         Text(
             value,
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = valueColor,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -554,16 +571,27 @@ fun StatusPill(
     modifier: Modifier = Modifier,
 ) {
     val shape = CircleShape
+    // 状态变化时底色和文字色平滑过渡，避免状态切换时硬闪
+    val bg by animateColorAsState(
+        targetValue = if (filled) color else color.copy(alpha = 0.14f),
+        animationSpec = tween(240),
+        label = "pillBg",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (filled) Color.White else color,
+        animationSpec = tween(240),
+        label = "pillText",
+    )
     Box(
         modifier = modifier
             .clip(shape)
-            .background(if (filled) color else color.copy(alpha = 0.14f))
+            .background(bg)
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = if (filled) Color.White else color,
+            color = textColor,
         )
     }
 }
@@ -749,18 +777,25 @@ fun NteChoiceButton(
     selected: Boolean,
     modifier: Modifier = Modifier,
     height: Dp = 46.dp,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val bg by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.45f)
+            selected -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        },
         animationSpec = tween(240),
         label = "choiceBg",
     )
     val fg by androidx.compose.animation.animateColorAsState(
-        targetValue = if (selected) {
-            if (LocalNteStyle.current == ThemeStyle.MD3) MaterialTheme.colorScheme.onPrimary else Color.White
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            selected -> {
+                if (LocalNteStyle.current == ThemeStyle.MD3) MaterialTheme.colorScheme.onPrimary else Color.White
+            }
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = tween(240),
         label = "choiceFg",
@@ -777,7 +812,7 @@ fun NteChoiceButton(
                     Modifier
                 },
             )
-            .pressScale(scaleDown = 0.95f, onClick = onClick)
+            .pressScale(scaleDown = 0.95f, onClick = { if (enabled) onClick() })
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

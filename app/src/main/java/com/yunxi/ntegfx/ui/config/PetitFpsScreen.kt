@@ -1,0 +1,317 @@
+package com.yunxi.ntegfx.ui.config
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.yunxi.ntegfx.data.PetitFpsOptions
+import com.yunxi.ntegfx.data.PetitRegion
+import com.yunxi.ntegfx.ui.AppViewModel
+import com.yunxi.ntegfx.ui.LocalStrings
+import com.yunxi.ntegfx.ui.components.NteCard
+import com.yunxi.ntegfx.ui.components.NteChoiceButton
+import com.yunxi.ntegfx.ui.components.PageTitle
+import com.yunxi.ntegfx.ui.components.PrimaryActionButton
+import com.yunxi.ntegfx.ui.components.StatusPill
+import com.yunxi.ntegfx.ui.components.gameIconRes
+import com.yunxi.ntegfx.ui.theme.LocalNteDimens
+import com.yunxi.ntegfx.ui.theme.LocalNteExtra
+import com.yunxi.ntegfx.ui.theme.LocalNteStyle
+import com.yunxi.ntegfx.ui.theme.Stagger
+import kotlinx.coroutines.delay
+
+/**
+ * 星布谷地的配置页。
+ *
+ * 只保留必要内容：区服卡 → 区服选择 → 帧率设置 → 一行 LSPosed 状态 → 启动游戏。
+ * 60 帧静默写 PlayerPrefs；90/120/自定义走 LSPosed 注入。
+ */
+@Composable
+fun PetitConfigScreen(vm: AppViewModel) {
+    val strings = LocalStrings.current
+    val extra = LocalNteExtra.current
+    val dimens = LocalNteDimens.current
+    val context = LocalContext.current
+    val snapshot = vm.snapshot
+    val petit = vm.petit
+    val installed = petit.installed || snapshot?.installed == true
+
+    val scroll = rememberScrollState()
+    val collapse by remember { derivedStateOf { (scroll.value / 340f).coerceIn(0f, 1f) } }
+
+    var showServerSheet by remember { mutableStateOf(false) }
+    var showCustom by remember { mutableStateOf(false) }
+
+    LaunchedEffect(vm.channel, vm.petitRegion) {
+        while (true) {
+            vm.refreshPetit()
+            delay(5_000)
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scroll)
+                .padding(horizontal = dimens.pagePadding),
+        ) {
+            Spacer(Modifier.height(26.dp))
+            PageTitle(strings.configTitle, collapse = collapse)
+            Spacer(Modifier.height(16.dp))
+
+            // ---------------------------------------------------------- 区服卡
+            Stagger(0) {
+                NteCard(onClick = { showServerSheet = true }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(
+                                    if (LocalNteStyle.current == com.yunxi.ntegfx.core.prefs.ThemeStyle.AURORA) {
+                                        RoundedCornerShape(12.dp)
+                                    } else {
+                                        CircleShape
+                                    },
+                                )
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(vm.channel.gameIconRes()),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(strings.channelName(vm.channel), style = MaterialTheme.typography.titleMedium)
+                        }
+                        StatusPill(
+                            text = if (installed) strings.installed else strings.notInstalled,
+                            color = if (installed) extra.success else extra.neutral,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Filled.KeyboardArrowDown,
+                            contentDescription = strings.serverPicker,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (installed) strings.installed else strings.notInstalled,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(dimens.cardGap))
+            Stagger(0) {
+                NteCard {
+                    Text(
+                        strings.petitFpsLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PetitFpsOptions.presets.forEach { fps ->
+                            NteChoiceButton(
+                                label = "$fps",
+                                selected = vm.petitFps == fps,
+                                modifier = Modifier.weight(1f),
+                                height = 42.dp,
+                                onClick = { vm.selectPetitFps(fps) },
+                            )
+                        }
+                        NteChoiceButton(
+                            label = strings.petitCustom,
+                            selected = !PetitFpsOptions.isPreset(vm.petitFps),
+                            modifier = Modifier.weight(1f),
+                            height = 42.dp,
+                            onClick = { showCustom = true },
+                        )
+                    }
+                    UnityFrameRateHint(vm.petitFps)
+                }
+            }
+
+            Spacer(Modifier.height(dimens.cardGap))
+            Stagger(0) {
+                NteCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = strings.petitResolutionBoost,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Switch(
+                            checked = vm.petitResolutionBoost,
+                            onCheckedChange = { vm.setResolutionBoost(it) },
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            val fps = vm.petitFps
+            val lsp = petit.lsp?.takeIf { it.injected }
+            val applied = lsp?.capApplied(fps) == true
+            val maxHz = lsp?.maxHz?.takeIf { it > 0f && it + 0.5f < fps }
+            val currentHz = lsp?.hz?.takeIf { it > 0f && it + 0.5f < fps }
+            val status = when {
+                fps == 60 && lsp == null && petit.prefs?.fps == 60 -> strings.petitPrefsSet60
+                !petit.rootGranted -> strings.petitNoRoot
+                !petit.lspActive && lsp == null -> strings.lspNotActivated
+                !petit.gameRunning -> strings.petitGameNotRunning
+                lsp == null -> strings.petitLspNotInjected
+                lsp.error == "disabled" -> strings.petitLspPending
+                lsp.error != null -> strings.unityFpsError(lsp.error) ?: strings.petitLspPending
+                !applied -> strings.petitLspPending
+                maxHz != null -> strings.petitLspLowMaxHz(maxHz)
+                currentHz != null -> strings.petitLspLowCurrentHz(currentHz)
+                else -> strings.petitLspInjected(fps)
+            }
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = when {
+                    fps == 60 && lsp == null && petit.prefs?.fps == 60 -> extra.success
+                    applied && maxHz == null && currentHz == null -> extra.success
+                    !petit.lspActive && lsp == null -> extra.danger
+                    else -> extra.warning
+                },
+                modifier = Modifier.padding(start = 4.dp),
+            )
+
+            Spacer(Modifier.height(130.dp))
+        }
+
+        // ---------------------------------------------------------- 底部操作
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Transparent,
+                            MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                            MaterialTheme.colorScheme.background,
+                        ),
+                    ),
+                )
+                .padding(horizontal = dimens.pagePadding, vertical = 12.dp),
+        ) {
+            PrimaryActionButton(
+                text = strings.launchGame,
+                enabled = installed,
+                loading = false,
+                onClick = { vm.launchGame() },
+            )
+        }
+    }
+
+    // ---------------------------------------------------------- 自定义帧率
+    if (showCustom) {
+        CustomFpsDialog(
+            current = vm.petitFps,
+            onDismiss = { showCustom = false },
+            onConfirm = {
+                showCustom = false
+                vm.selectPetitFps(it)
+            },
+        )
+    }
+
+    if (showServerSheet) {
+        ServerPickerSheet(
+            vm = vm,
+            selectedStateLabel = if (installed) strings.installed else strings.notInstalled,
+            onDismiss = { showServerSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun CustomFpsDialog(
+    current: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int) -> Unit,
+) {
+    val strings = LocalStrings.current
+    var text by remember(current) { mutableStateOf(current.toString()) }
+    val value = text.toIntOrNull()
+    val valid = value != null && value in PetitFpsOptions.MIN..PetitFpsOptions.MAX
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.petitCustomTitle) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { input ->
+                    if (input.length <= 3 && input.all(Char::isDigit)) text = input
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                label = { Text(strings.petitFpsField) },
+            )
+        },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = { value?.let(onConfirm) }) {
+                Text(strings.confirm)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(strings.cancel) }
+        },
+    )
+}

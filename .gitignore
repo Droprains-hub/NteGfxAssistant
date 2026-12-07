@@ -28,3 +28,13 @@ Thumbs.db
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Local credentials and build outputs
+.env
+.env.*
+*.pem
+*.key
+*.apk
+*.aab
+*.db-wal
+*.db-shm

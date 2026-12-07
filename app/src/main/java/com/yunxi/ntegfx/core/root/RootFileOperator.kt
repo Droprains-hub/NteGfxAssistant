@@ -2,6 +2,7 @@ package com.yunxi.ntegfx.core.root
 
 import android.util.Base64
 import com.yunxi.ntegfx.core.config.ConfigSchema
+import java.util.UUID
 
 data class FileProbe(
     val exists: Boolean = false,
@@ -153,9 +154,11 @@ class RootFileOperator {
             appendLine("  if [ -f \"${'$'}p\" ]; then")
             appendLine("    echo \"@@SZ:${'$'}(stat -c %s \"${'$'}p\" 2>/dev/null)\"")
             appendLine("    echo '@@B'")
-            appendLine("    cat \"${'$'}p\" 2>/dev/null")
-            appendLine("    echo ''")
-            appendLine("    echo '@@E'")
+            appendLine("    if cat \"${'$'}p\" 2>/dev/null; then")
+            appendLine("      echo ''; echo '@@E'")
+            appendLine("    else")
+            appendLine("      echo ''; echo '@@READ_ERROR'")
+            appendLine("    fi")
             appendLine("  else")
             appendLine("    echo '@@NA'")
             appendLine("  fi")
@@ -168,11 +171,11 @@ class RootFileOperator {
         val raw = result.stdout
 
         if (result.timedOut) {
-            return ConfigDirSnapshot(error = "读取配置目录超时：root 授权可能未完成")
+            return ConfigDirSnapshot(error = "读取文件超时")
         }
         if (raw.isBlank()) {
             val err = result.stderr.trim().ifBlank { "退出码 ${result.code}" }
-            return ConfigDirSnapshot(error = "无法执行 root 命令：$err")
+            return ConfigDirSnapshot(error = "无法执行命令：\$err")
         }
 
         val dirExists = raw.contains("@@DIR:1")
@@ -180,6 +183,7 @@ class RootFileOperator {
         val content = StringBuilder()
         var currentFile: String? = null
         var collecting = false
+        val readErrors = mutableListOf<String>()
 
         raw.lineSequence().forEach { line ->
             when {
@@ -196,6 +200,10 @@ class RootFileOperator {
                 line == "@@B" -> {
                     collecting = true
                     content.clear()
+                }
+                line == "@@READ_ERROR" -> {
+                    collecting = false
+                    currentFile?.let { readErrors += it }
                 }
                 line == "@@E" -> {
                     collecting = false
@@ -217,14 +225,71 @@ class RootFileOperator {
             files = files,
             listing = listing,
             raw = raw.take(4_000),
+            error = readErrors.takeIf { it.isNotEmpty() }?.joinToString("、", prefix = "无法读取原配置："),
         )
     }
 
     // ------------------------------------------------------------ 写入
 
     fun mkdirs(dir: String): FileOpResult {
-        val step = exec("创建目录", "mkdir -p ${Shell.quote(dir)}")
+        val step = exec("创建文件", "mkdir -p ${Shell.quote(dir)}")
         return FileOpResult(step.ok, listOf(step))
+    }
+
+    private val configNames = listOf(ConfigSchema.FILE_GAME_USER, ConfigSchema.FILE_DEVICE, ConfigSchema.FILE_ENGINE)
+
+    internal data class ConfigBackup(val dir: String, val backupDir: String)
+
+    /** 同目录硬链接保留原始字节、属主、权限及 SELinux 标签。 */
+    internal fun backupConfigs(dir: String): Result<ConfigBackup> {
+        val backup = ConfigBackup(dir, "$dir/.ntegfx-backup-${UUID.randomUUID()}")
+        val script = buildString {
+            appendLine("dir=${Shell.quote(dir)}")
+            appendLine("backup=${Shell.quote(backup.backupDir)}")
+            appendLine("mkdir -m 700 \"\$backup\" || exit 1")
+            appendLine("for name in ${configNames.joinToString(" ")}; do")
+            appendLine("  target=\"\$dir/\$name\"")
+            appendLine("  if [ -e \"\$target\" ] || [ -L \"\$target\" ]; then")
+            appendLine("    [ -f \"\$target\" ] && [ ! -L \"\$target\" ] && ln \"\$target\" \"\$backup/\$name\" || exit 1")
+            appendLine("  fi")
+            appendLine("done")
+        }
+        val step = exec("备份原配置", script)
+        return if (step.ok) Result.success(backup) else {
+            finishConfigBackup(backup, restore = false)
+            Result.failure(IllegalStateException("无法备份原配置，已取消写入"))
+        }
+    }
+
+    internal fun finishConfigBackup(backup: ConfigBackup, restore: Boolean): FileOpResult {
+        val script = buildString {
+            appendLine("dir=${Shell.quote(backup.dir)}")
+            appendLine("backup=${Shell.quote(backup.backupDir)}")
+            if (restore) {
+                appendLine("[ -d \"\$backup\" ] || exit 1")
+                appendLine("status=0")
+                appendLine("for name in ${configNames.asReversed().joinToString(" ")}; do")
+                appendLine("  original=\"\$backup/\$name\"")
+                appendLine("  target=\"\$dir/\$name\"")
+                appendLine("  if [ -f \"\$original\" ]; then")
+                // 保留备份链接直至全部恢复完成，部分恢复失败时仍能重试。
+                appendLine("    if [ ! \"\$original\" -ef \"\$target\" ]; then")
+                appendLine("      link=\"\$backup/.restore-\$name\"")
+                appendLine("      (rm -f \"\$link\" && ln \"\$original\" \"\$link\" && mv -f \"\$link\" \"\$target\") || status=1")
+                appendLine("    fi")
+                appendLine("  else")
+                appendLine("    rm -f \"\$target\" || status=1")
+                appendLine("  fi")
+                appendLine("done")
+                appendLine("[ \"\$status\" -eq 0 ] || exit 1")
+            }
+            appendLine("for name in ${configNames.joinToString(" ")}; do")
+            appendLine("  rm -f \"\$backup/\$name\" \"\$backup/.restore-\$name\" || exit 1")
+            appendLine("done")
+            appendLine("if [ -d \"\$backup\" ]; then rmdir \"\$backup\"; fi")
+        }
+        val step = exec(if (restore) "恢复原配置" else "清理配置备份", script)
+        return FileOpResult(step.ok, listOf(step), if (step.ok) "" else backup.backupDir)
     }
 
     fun writeAtomic(
@@ -235,11 +300,11 @@ class RootFileOperator {
     ): FileOpResult {
         val steps = mutableListOf<OpStep>()
         val dir = target.substringBeforeLast('/')
-        val tmp = "$target.tmp"
+        val tmp = "$target.tmp-${UUID.randomUUID()}"
 
         val mkdir = exec("创建目录", "mkdir -p ${Shell.quote(dir)}")
         steps += mkdir
-        if (!mkdir.ok) return FileOpResult(false, steps, "无法创建配置目录")
+        if (!mkdir.ok) return FileOpResult(false, steps, "无法创建配置文件")
 
         val existing = probe(target)
         val contextRef = if (existing.exists) target else "$dir/${ConfigSchema.FILE_GAME_USER}"
@@ -251,7 +316,7 @@ class RootFileOperator {
         val chunks = encoded.chunked(24_000)
         var write: OpStep
         if (chunks.isEmpty()) {
-            write = exec("写入临时文件", "printf '' > ${Shell.quote(tmp)}", timeoutMs = 25_000)
+            write = exec("写入文件", "printf '' > ${Shell.quote(tmp)}", timeoutMs = 25_000)
         } else {
             chunks.forEachIndexed { index, chunk ->
                 val redirect = if (index == 0) ">" else ">>"
@@ -262,20 +327,17 @@ class RootFileOperator {
                 )
                 steps += step
                 if (!step.ok) {
-                    exec("清理临时文件", "rm -f ${Shell.quote(tmp)}")
-                    return FileOpResult(false, steps, "写入临时文件失败")
+                    exec("清理文件", "rm -f ${Shell.quote(tmp)}")
+                    return FileOpResult(false, steps, "写入文件失败")
                 }
             }
             write = steps.last()
         }
-        steps += write
+        if (chunks.isEmpty()) steps += write
         if (!write.ok) {
             exec("清理临时文件", "rm -f ${Shell.quote(tmp)}")
             return FileOpResult(false, steps, "写入临时文件失败")
         }
-
-        val sync = exec("落盘", "sync")
-        steps += sync
 
         // 必须在 rename 之前复制上下文，否则目标已被覆盖，参考对象消失。
         // 部分 ROM 的 toybox 不支持 --reference，失败后由同目录 mv 继承父目录上下文兜底。
@@ -286,24 +348,28 @@ class RootFileOperator {
         )
         steps += chcon
 
-        val move = exec("原子替换", "mv -f ${Shell.quote(tmp)} ${Shell.quote(target)}")
+        val chown = exec("修改属主", "chown $owner ${Shell.quote(tmp)}")
+        val chmod = exec("设置只读权限", "chmod $finalMode ${Shell.quote(tmp)}")
+        steps += listOf(chown, chmod)
+        if (!chown.ok || !chmod.ok) {
+            exec("清理临时文件", "rm -f ${Shell.quote(tmp)}")
+            return FileOpResult(false, steps, "无法锁定临时配置")
+        }
+
+        val sync = exec("落盘", "sync")
+        steps += sync
+        if (!sync.ok) {
+            exec("清理临时文件", "rm -f ${Shell.quote(tmp)}")
+            return FileOpResult(false, steps, "无法落盘")
+        }
+
+        val move = exec("替换", "mv -f ${Shell.quote(tmp)} ${Shell.quote(target)}")
         steps += move
         if (!move.ok) {
             exec("清理临时文件", "rm -f ${Shell.quote(tmp)}")
             return FileOpResult(false, steps, "替换失败，配置文件可能被占用")
         }
-
-        val chown = exec("修改属主", "chown $owner ${Shell.quote(target)}")
-        steps += chown
-        val chmod = exec("设置只读权限", "chmod $finalMode ${Shell.quote(target)}")
-        steps += chmod
-
-        val locked = chown.ok && chmod.ok
-        val message = when {
-            !locked -> "已写入但只读锁定失败"
-            else -> "已写入并锁定"
-        }
-        return FileOpResult(locked, steps, message)
+        return FileOpResult(true, steps, "已写入")
     }
 
     fun lock(path: String): FileOpResult {

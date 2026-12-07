@@ -1,4 +1,4 @@
-﻿import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 plugins {
@@ -14,6 +14,11 @@ val keystoreProps = Properties().apply {
     }
 }
 
+val gameIniKey = providers.gradleProperty("ntegfxGameIniKeyHex").orElse("").get()
+require(gameIniKey.isEmpty() || gameIniKey.matches(Regex("[0-9a-fA-F]{64}"))) {
+    "ntegfxGameIniKeyHex must be empty or contain exactly 64 hexadecimal characters."
+}
+
 android {
     namespace = "com.yunxi.ntegfx"
     compileSdk = 36
@@ -22,9 +27,10 @@ android {
         applicationId = "com.yunxi.ntegfx"
         minSdk = 29
         targetSdk = 36
-        versionCode = 151
-        versionName = "1.5.1"
-        resValue("string", "app_version_name", "1.5.1")
+        versionCode = 195
+        versionName = "1.9.3-ZMD"
+        resValue("string", "app_version_name", "1.9.3-ZMD")
+        buildConfigField("String", "GAME_INI_KEY_HEX", "\"$gameIniKey\"")
         vectorDrawables { useSupportLibrary = true }
     }
 
@@ -68,6 +74,7 @@ android {
     }
 
     packaging {
+        jniLibs.useLegacyPackaging = false
         resources {
             excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/versions/9/OSGI-INF/MANIFEST.MF")
         }
@@ -76,6 +83,15 @@ android {
     lint {
         abortOnError = false
         checkReleaseBuilds = false
+    }
+
+    applicationVariants.all {
+        val vName = versionName.removeSuffix("-debug")
+        val suffix = if (buildType.name == "release") "release" else "debug"
+        outputs.all {
+            (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+                "异环画质助手-$vName-$suffix.apk"
+        }
     }
 }
 
@@ -87,6 +103,10 @@ kotlin {
 }
 
 dependencies {
+    // 仅编译期使用：运行时由 LSPosed 提供 libxposed API 102。
+    compileOnly(files("libs/libxposed-api-102.jar"))
+    implementation("io.github.libxposed:service:101.0.0")
+
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")

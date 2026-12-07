@@ -18,10 +18,10 @@ object ConfigCodec {
 
 
     private fun cvarRegex(key: String) =
-        Regex("""(?m)^([ \t]*CVars[ \t]*=[ \t]*${Regex.escape(key)}[ \t]*=)(.*)$""")
+        Regex("""(?m)^([ \t]*\+?CVars[ \t]*=[ \t]*${Regex.escape(key)}[ \t]*=)(.*)$""")
 
     private fun cvarReadRegex(key: String) =
-        Regex("""(?m)^[ \t]*CVars[ \t]*=[ \t]*${Regex.escape(key)}[ \t]*=[ \t]*(.+?)[ \t]*$""")
+        Regex("""(?m)^[ \t]*\+?CVars[ \t]*=[ \t]*${Regex.escape(key)}[ \t]*=[ \t]*(.+?)[ \t]*$""")
 
     // ---------------------------------------------------------------- 读取
 
@@ -29,6 +29,21 @@ object ConfigCodec {
         if (text.isNullOrBlank()) return null
         return cvarReadRegex(key).find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
     }
+
+    /**
+     * 读 Engine.ini 里的 CVar。
+     *
+     * Engine.ini 是普通 ini 语法（`r.ViewDistanceScale=8`），而 [readCvar] 只认
+     * DeviceProfiles 的 `CVars=r.ViewDistanceScale=8` 这种行 —— 两者格式不同，
+     * 混用会永远读不到（距离增强曾经因此在应用后回读成"关闭"）。
+     */
+    private fun readEngineCvar(doc: IniDocument?, key: String): Float? {
+        val raw = doc?.get(key, ConfigSchema.SECTION_CONSOLE_VARS) ?: doc?.get(key)
+        return raw?.trim()?.toFloatOrNull()
+    }
+
+    fun readProfileCvar(text: String, profile: String, key: String): String? =
+        profileSection(text, profile)?.let { readCvar(text.substring(it), key) }
 
     fun countCvar(text: String?, key: String): Int {
         if (text.isNullOrBlank()) return 0
@@ -41,7 +56,6 @@ object ConfigCodec {
 
         val frameRate = g?.get(ConfigSchema.KEY_FRAME_RATE)?.toFloatOrNull()?.toInt()
             ?.coerceIn(ParamSpec.frameRateRange) ?: 120
-        val vsync = g?.get(ConfigSchema.KEY_VSYNC)?.toUeBool() ?: true
 
         // 倍率以 DeviceProfiles 为准；缺失时用 ScreenPercentage 反推（1:100）。
         val scaleFromDevice = readCvar(device, ConfigSchema.KEY_CONTENT_SCALE)?.toFloatOrNull()
@@ -79,7 +93,6 @@ object ConfigCodec {
 
         return GfxParams(
             frameRateLimit = frameRate,
-            useVSync = vsync,
             renderScale = scale,
             frameGeneration = frameGeneration,
             sharpen = sharpen,
@@ -100,11 +113,78 @@ object ConfigCodec {
             sgEffects = sg.getValue(ScalabilityGroup.EFFECTS),
             sgLandscape = sg.getValue(ScalabilityGroup.LANDSCAPE),
             npcQuality = g?.get(ConfigSchema.KEY_NPC_QUALITY)?.toIntOrNull()?.coerceIn(0, 4) ?: 3,
+            cameraShake = g?.get(ConfigSchema.KEY_CAMERA_SHAKE)?.toUeBool() ?: true,
+            damageFloats = g?.get(ConfigSchema.KEY_DAMAGE_FLOATS)?.toUeBool() ?: true,
+            npcDialogMark = g?.get(ConfigSchema.KEY_NPC_DIALOG_MARK)?.toUeBool() ?: true,
+            playerBufferList = g?.get(ConfigSchema.KEY_PLAYER_BUFFER)?.toUeBool() ?: true,
+            monsterBufferList = g?.get(ConfigSchema.KEY_MONSTER_BUFFER)?.toUeBool() ?: true,
+            lockDirection = g?.get(ConfigSchema.KEY_LOCK_DIRECTION)?.trim()
+                ?.takeIf { it in LOCK_DIRECTIONS } ?: LOCK_DIRECTIONS.first(),
+            manualLockButton = g?.get(ConfigSchema.KEY_MANUAL_LOCK)?.toUeBool() ?: true,
+            aimAssist = g?.get(ConfigSchema.KEY_AIM_ASSIST)?.toUeBool() ?: true,
+            climbOnlyWhenFalling = g?.get(ConfigSchema.KEY_CLIMB_ONLY_FALLING)?.toUeBool() ?: true,
+            joystickMode = g?.get(ConfigSchema.KEY_JOYSTICK_MODE)?.trim()
+                ?.takeIf { it == "Free" || it == "Fixed" } ?: "Free",
+            resetCameraOnLock = g?.get(ConfigSchema.KEY_RESET_CAMERA_LOCK)?.toUeBool() ?: true,
+            autoModifyCamera = g?.get(ConfigSchema.KEY_AUTO_MODIFY_CAMERA)?.toUeBool() ?: true,
+            semiAutoThrottle = g?.get(ConfigSchema.KEY_SEMI_AUTO_THROTTLE)?.toUeBool() ?: false,
+            autoDrivingCamera = g?.get(ConfigSchema.KEY_AUTO_DRIVING_CAMERA)?.toUeBool() ?: true,
+            surroundSound = g?.get(ConfigSchema.KEY_SURROUND_SOUND)?.toIntOrNull()?.coerceIn(0, 1) ?: 0,
+            audioCulture = g?.get(ConfigSchema.KEY_AUDIO_CULTURE)?.trim()
+                ?.takeIf { it.isNotBlank() } ?: "zh",
             antiAliasing = AaMethod.from(g?.get(ConfigSchema.KEY_AA_METHOD)),
             // ANF 两个开关缺键时一律按"关闭"处理：它们需要 libUnreal.so 补丁才生效，
             // 不能让未打补丁的用户被默认打开。
             anfSr = g?.get(ConfigSchema.KEY_ANF_SR)?.toUeBool() ?: false,
             anfFrc = g?.get(ConfigSchema.KEY_ANF_FRC)?.toUeBool() ?: false,
+            // 距离增强写的是 Engine.ini 的 [ConsoleVariables]，按数值反推档位。
+            // 注意：这里必须用 ini 语法读（key=value），不能用 DeviceProfiles 的 CVars= 正则。
+            distView = ParamSpec.tierOf(
+                readEngineCvar(e, ConfigSchema.KEY_R_VIEW_DISTANCE),
+                ParamSpec.VIEW_DISTANCE_VALUES,
+            ),
+            distFoliage = ParamSpec.tierOf(
+                readEngineCvar(e, ConfigSchema.KEY_FOLIAGE_LOD),
+                ParamSpec.FOLIAGE_DIST_VALUES.map { it.first },
+            ),
+            distMeshLod = ParamSpec.tierOf(
+                readEngineCvar(e, ConfigSchema.KEY_STATIC_MESH_LOD),
+                ParamSpec.MESH_LOD_VALUES,
+            ),
+            distStreaming = ParamSpec.tierOf(
+                readEngineCvar(e, ConfigSchema.KEY_HLOD_RANGE),
+                ParamSpec.STREAMING_VALUES.map { it.first },
+            ),
+            distFoliageDensity = ParamSpec.tierOf(
+                readEngineCvar(e, ConfigSchema.KEY_FOLIAGE_DENSITY),
+                ParamSpec.FOLIAGE_DENSITY_VALUES,
+            ),
+            distSkelLodRadius = ParamSpec.tierOf(
+                readEngineCvar(e, ConfigSchema.KEY_SKEL_LOD_RADIUS),
+                ParamSpec.SKEL_LOD_RADIUS_VALUES,
+            ),
+            shadowQuality = ParamSpec.shadowTierOf(
+                readEngineCvar(e, ConfigSchema.KEY_SHADOW_MAX_RESOLUTION),
+            ),
+            reflectionQuality = ParamSpec.reflectionTierOf(
+                readEngineCvar(e, ConfigSchema.KEY_SSR_QUALITY),
+                readEngineCvar(e, ConfigSchema.KEY_SSGI_QUALITY),
+                readEngineCvar(e, ConfigSchema.KEY_REFLECTION_CAPTURE_RES),
+            ),
+            lightingEffects = ParamSpec.LIGHTING_PRESET.any { (key, value) ->
+                e?.get(key, ConfigSchema.SECTION_CONSOLE_VARS)?.trim() == value
+            },
+            streamingPoolMb = readEngineCvar(e, ConfigSchema.KEY_STREAMING_POOL)
+                ?.toInt()
+                ?.takeIf {
+                    readEngineCvar(e, ConfigSchema.KEY_STREAMING_FIXED_POOL)?.toInt() == 1
+                }
+                ?.coerceIn(512, 4096) ?: 0,
+            streamingMipBias = readEngineCvar(e, ConfigSchema.KEY_STREAMING_MIP_BIAS)
+                ?.toInt()
+                ?.coerceIn(0, 2) ?: 0,
+            streamingDropMips = readEngineCvar(e, ConfigSchema.KEY_STREAMING_DROP_MIPS)
+                ?.toInt()?.let { it == 1 } ?: true,
         )
     }
 
@@ -124,7 +204,6 @@ object ConfigCodec {
         val anchor = if (doc.hasSection(ConfigSchema.SECTION_GAME_USER)) ConfigSchema.SECTION_GAME_USER else null
 
         doc.set(ConfigSchema.KEY_FRAME_RATE, f6(params.frameRateLimit), anchor)
-        doc.set(ConfigSchema.KEY_VSYNC, bool(params.useVSync), anchor)
         doc.set(ConfigSchema.KEY_DYNAMIC_RES, "False", anchor)
         doc.set(ConfigSchema.KEY_SCREEN_PERCENT, ParamSpec.screenPercentage(params.renderScale).toString(), anchor)
         doc.set(ConfigSchema.KEY_AFME, bool(params.frameGeneration), anchor)
@@ -134,7 +213,10 @@ object ConfigCodec {
         doc.set(ConfigSchema.KEY_QUALITY, params.qualityPreset.toString(), anchor)
         writeScalability(doc, params)
         doc.set(ConfigSchema.KEY_NPC_QUALITY, params.npcQuality.toString(), anchor)
+        writeGameSettings(doc, params, anchor)
         doc.set(ConfigSchema.KEY_AA_METHOD, params.antiAliasing.iniValue, anchor)
+        // 动态分辨率固定关掉：开着时游戏会按帧率自动降分辨率，把用户设的值压回去。
+        // 不暴露给用户，避免又多一个要理解的开关。（KEY_DYNAMIC_RES 在模板里已写）
         doc.set(ConfigSchema.KEY_ANF_SR, bool(params.anfSr), anchor)
         doc.set(ConfigSchema.KEY_ANF_FRC, bool(params.anfFrc), anchor)
         doc.set(ConfigSchema.KEY_SHARPEN, trimFloat(params.sharpen), ConfigSchema.SECTION_SETTING)
@@ -146,18 +228,137 @@ object ConfigCodec {
         return doc.toText()
     }
 
-    /** DeviceProfiles：把三组 CVar 在全部机型段中同步替换。 */
-    fun buildDeviceProfiles(existing: String?, params: GfxParams): String {
-        val source = existing?.takeIf { ConfigClassifier.isPlainText(it) }
-            ?: return templateDeviceProfiles(params)
+    /**
+     * DeviceProfiles：把三组 CVar 在全部机型段中同步替换。
+     *
+     * [template] 用于补齐：老用户的文件是旧版模板生成的，新增的机型段（如 Immortalis）
+     * 不在里面，只做 replaceCvar 是永远补不上的。传入模板后会把这些缺失的段追加进来。
+     *
+     * [requiredProfiles] 是游戏**实际匹配到的**档案名（见 [DeviceProfileProbe]）。模板里没有
+     * 这一段时（典型：天玑 9400 命中 `Android_Mali_G9xx`）整份档案都不会执行，必须按名字补上。
+     */
+    fun buildDeviceProfiles(
+        existing: String?,
+        params: GfxParams,
+        template: String? = null,
+        requiredProfiles: List<String> = emptyList(),
+    ): String {
         val percent = ParamSpec.screenPercentage(params.renderScale).toString()
         val scale = trimFloat(params.renderScale)
+        val source = existing?.takeIf(ConfigClassifier::isPlainText)
+            ?: template?.takeIf(ConfigClassifier::isPlainText)
+            ?: templateDeviceProfiles(params)
 
         var text = source
         text = replaceCvar(text, ConfigSchema.KEY_CONTENT_SCALE, scale)
         text = replaceCvar(text, ConfigSchema.KEY_SECONDARY_PERCENT, percent)
         text = replaceCvar(text, ConfigSchema.KEY_R_SCREEN_PERCENT, percent)
-        return stripDeadDeviceCvars(text)
+        text = stripDeadDeviceCvars(text)
+        if (template != null && ConfigClassifier.isPlainText(template)) {
+            text = mergeMissingSections(text, template, scale, percent)
+        }
+        return ensureProfileSections(text, requiredProfiles, scale, percent)
+    }
+
+    /** 同名段保留原有键，只补齐分辨率需要的 CVar。 */
+    private fun ensureProfileSections(
+        text: String,
+        profiles: List<String>,
+        scale: String,
+        percent: String,
+    ): String {
+        val values = mapOf(
+            ConfigSchema.KEY_R_SCREEN_PERCENT to percent,
+            ConfigSchema.KEY_SECONDARY_PERCENT to percent,
+            ConfigSchema.KEY_CONTENT_SCALE to scale,
+        )
+        var result = text
+        for (profile in profiles.map { it.trim().removeSuffix(ConfigSchema.SECTION_DEVICE_SUFFIX).trim() }.distinct()) {
+            if (profile.isEmpty()) continue
+            val range = profileSection(result, profile)
+            if (range == null) {
+                val entries = values + mapOf(
+                    ConfigSchema.KEY_SHADOW_MAX_CSM_RESOLUTION to "32",
+                    ConfigSchema.KEY_SHADOW_MAX_RESOLUTION to "4096",
+                )
+                result = result.trimEnd() + "\n\n[$profile${ConfigSchema.SECTION_DEVICE_SUFFIX}]\n" +
+                    entries.entries.joinToString("\n", postfix = "\n") { (key, value) -> "CVars=$key=$value" }
+            } else {
+                val section = result.substring(range)
+                val missing = values.filterKeys { readCvar(section, it) == null }
+                if (missing.isNotEmpty()) {
+                    val entries = missing.entries.joinToString("\n", prefix = "\n", postfix = "\n") { (key, value) ->
+                        "CVars=$key=$value"
+                    }
+                    result = result.replaceRange(range, section.trimEnd() + entries + "\n")
+                }
+            }
+        }
+        return result
+    }
+
+    private fun profileSection(text: String, profile: String): IntRange? {
+        val name = profile + ConfigSchema.SECTION_DEVICE_SUFFIX
+        val header = SECTION_HEADER.findAll(text).firstOrNull { it.groupValues[1] == name } ?: return null
+        val end = SECTION_HEADER.find(text, header.range.last + 1)?.range?.first ?: text.length
+        return header.range.first until end
+    }
+
+    /** 把模板里有、现有文件里没有的机型段追加到末尾，并写入当前分辨率。 */
+    private fun mergeMissingSections(
+        existing: String,
+        template: String,
+        scale: String,
+        percent: String,
+    ): String {
+        val have = SECTION_HEADER.findAll(existing).map { it.groupValues[1] }.toSet()
+        val appended = StringBuilder()
+        var count = 0
+        for (block in splitSections(template)) {
+            val name = block.name
+            if (name in have) continue
+            count++
+            appended.append("\n[$name]")
+            appended.append("\nCVars=${ConfigSchema.KEY_CONTENT_SCALE}=$scale")
+            appended.append("\nCVars=${ConfigSchema.KEY_SECONDARY_PERCENT}=$percent")
+            appended.append("\nCVars=${ConfigSchema.KEY_R_SCREEN_PERCENT}=$percent")
+            // 模板里其余 CVar 原样搬过来（阴影等），已存在的不重复
+            block.cvars
+                .filterNot {
+                    it.startsWith(ConfigSchema.KEY_CONTENT_SCALE) ||
+                        it.startsWith(ConfigSchema.KEY_SECONDARY_PERCENT) ||
+                        it.startsWith(ConfigSchema.KEY_R_SCREEN_PERCENT)
+                }
+                .forEach { appended.append("\nCVars=$it") }
+            appended.append('\n')
+        }
+        if (count == 0) return existing
+        return existing.trimEnd('\n') + "\n" + appended
+    }
+
+    private data class SectionBlock(val name: String, val cvars: List<String>)
+
+    private val SECTION_HEADER = Regex("(?m)^[ \\t]*\\[(.+?)][ \\t]*\\r?$")
+
+    private fun splitSections(text: String): List<SectionBlock> {
+        val out = mutableListOf<SectionBlock>()
+        var name: String? = null
+        var cvars = mutableListOf<String>()
+        fun flush() {
+            if (name != null) out += SectionBlock(name!!, cvars.toList())
+            cvars = mutableListOf()
+        }
+        text.lineSequence().forEach { line ->
+            val m = SECTION_HEADER.find(line)
+            if (m != null) {
+                flush()
+                name = m.groupValues[1]
+            } else if (name != null && line.trimStart().startsWith("CVars=")) {
+                cvars += line.trim().removePrefix("CVars=")
+            }
+        }
+        flush()
+        return out
     }
 
     /**
@@ -179,6 +380,34 @@ object ConfigCodec {
      * 自定义档位（qualityPreset == -1）时，把 10 个分组写进 `[ScalabilityGroups]`。
      * 预设档位下不写——写了也会被游戏用预设覆盖，反而让「应用后单项被重置」更容易发生。
      */
+    /** 锁定方式枚举（游戏内四档，实测前两档有效）。 */
+    val LOCK_DIRECTIONS = listOf(
+        "LockType_None",
+        "LockType_JoystickAngle",
+        "LockType_Angle",
+        "LockType_Distance",
+    )
+
+    /** 非画质游戏设置：全部写进 HTGameUserSettings 段，键名来自 2026-12-01 真机实测。 */
+    private fun writeGameSettings(doc: IniDocument, params: GfxParams, anchor: String?) {
+        doc.set(ConfigSchema.KEY_CAMERA_SHAKE, bool(params.cameraShake), anchor)
+        doc.set(ConfigSchema.KEY_DAMAGE_FLOATS, bool(params.damageFloats), anchor)
+        doc.set(ConfigSchema.KEY_NPC_DIALOG_MARK, bool(params.npcDialogMark), anchor)
+        doc.set(ConfigSchema.KEY_PLAYER_BUFFER, bool(params.playerBufferList), anchor)
+        doc.set(ConfigSchema.KEY_MONSTER_BUFFER, bool(params.monsterBufferList), anchor)
+        doc.set(ConfigSchema.KEY_LOCK_DIRECTION, params.lockDirection, anchor)
+        doc.set(ConfigSchema.KEY_MANUAL_LOCK, bool(params.manualLockButton), anchor)
+        doc.set(ConfigSchema.KEY_AIM_ASSIST, bool(params.aimAssist), anchor)
+        doc.set(ConfigSchema.KEY_CLIMB_ONLY_FALLING, bool(params.climbOnlyWhenFalling), anchor)
+        doc.set(ConfigSchema.KEY_JOYSTICK_MODE, params.joystickMode, anchor)
+        doc.set(ConfigSchema.KEY_RESET_CAMERA_LOCK, bool(params.resetCameraOnLock), anchor)
+        doc.set(ConfigSchema.KEY_AUTO_MODIFY_CAMERA, bool(params.autoModifyCamera), anchor)
+        doc.set(ConfigSchema.KEY_SEMI_AUTO_THROTTLE, bool(params.semiAutoThrottle), anchor)
+        doc.set(ConfigSchema.KEY_AUTO_DRIVING_CAMERA, bool(params.autoDrivingCamera), anchor)
+        doc.set(ConfigSchema.KEY_SURROUND_SOUND, params.surroundSound.toString(), anchor)
+        doc.set(ConfigSchema.KEY_AUDIO_CULTURE, params.audioCulture, anchor)
+    }
+
     private fun writeScalability(doc: IniDocument, params: GfxParams) {
         if (params.qualityPreset >= 0) return
         // 只写游戏界面里有对应入口的分组；无 UI 的几项先不动，等实测确认后再放开。
@@ -197,7 +426,186 @@ object ConfigCodec {
         doc.set(ConfigSchema.KEY_COLOR_MID, trimFloat(params.colorMid), anchor)
         doc.set(ConfigSchema.KEY_COLOR_MAX, trimFloat(params.colorMax), anchor)
         applyAnfCvars(doc, params)
+        applyDistanceCvars(doc, params)
+        applyMemoryCvars(doc, params)
+        applyShadowCvars(doc, params)
+        applyReflectionCvars(doc, params)
+        applyLightingCvars(doc, params)
         return doc.toText()
+    }
+
+    /**
+     * 距离增强：把四组档位翻译成 6 个 CVar，写进 `[ConsoleVariables]`。
+     *
+     * 放在 Engine.ini 而不是 GameUserSettings，是因为这几个键游戏自己从不管理
+     * （它的画质设置里没有对应项），写在 ini 里不会被覆盖。
+     * 档位为 0 时要把键删掉，否则用户降档后旧值还会留在文件里。
+     */
+    private fun applyDistanceCvars(doc: IniDocument, params: GfxParams) {
+        val s = ConfigSchema.SECTION_CONSOLE_VARS
+        fun put(key: String, value: Float) = doc.set(key, trimFloat(value), s)
+        fun drop(key: String) = doc.remove(key, s)
+
+        if (params.distView > 0) {
+            put(
+                ConfigSchema.KEY_R_VIEW_DISTANCE,
+                ParamSpec.VIEW_DISTANCE_VALUES[params.distView.coerceIn(0, ParamSpec.DISTANCE_TIER_MAX)],
+            )
+        } else {
+            drop(ConfigSchema.KEY_R_VIEW_DISTANCE)
+        }
+
+        if (params.distFoliage > 0) {
+            val (foliageLod, grassCull) =
+                ParamSpec.FOLIAGE_DIST_VALUES[params.distFoliage.coerceIn(0, ParamSpec.DISTANCE_TIER_MAX)]
+            put(ConfigSchema.KEY_FOLIAGE_LOD, foliageLod)
+            put(ConfigSchema.KEY_GRASS_CULL, grassCull)
+        } else {
+            drop(ConfigSchema.KEY_FOLIAGE_LOD)
+            drop(ConfigSchema.KEY_GRASS_CULL)
+        }
+
+        if (params.distMeshLod > 0) {
+            put(
+                ConfigSchema.KEY_STATIC_MESH_LOD,
+                ParamSpec.MESH_LOD_VALUES[params.distMeshLod.coerceIn(0, ParamSpec.DISTANCE_TIER_MAX)],
+            )
+        } else {
+            drop(ConfigSchema.KEY_STATIC_MESH_LOD)
+        }
+
+        if (params.distStreaming > 0) {
+            val (hlod, grid) = ParamSpec.STREAMING_VALUES[params.distStreaming.coerceIn(0, ParamSpec.DISTANCE_TIER_MAX)]
+            put(ConfigSchema.KEY_HLOD_RANGE, hlod)
+            put(ConfigSchema.KEY_GRID_RANGE, grid)
+        } else {
+            drop(ConfigSchema.KEY_HLOD_RANGE)
+            drop(ConfigSchema.KEY_GRID_RANGE)
+        }
+
+        if (params.distFoliageDensity > 0) {
+            val tier = params.distFoliageDensity.coerceIn(0, ParamSpec.DISTANCE_TIER_MAX)
+            put(ConfigSchema.KEY_FOLIAGE_DENSITY, ParamSpec.FOLIAGE_DENSITY_VALUES[tier])
+            // 草地密度官方最高档已经是 1.0，写 1.0 只是把低画质预设（0.2）拉满。
+            put(ConfigSchema.KEY_GRASS_DENSITY, ParamSpec.GRASS_DENSITY_FULL)
+        } else {
+            drop(ConfigSchema.KEY_FOLIAGE_DENSITY)
+            drop(ConfigSchema.KEY_GRASS_DENSITY)
+        }
+
+        if (params.distSkelLodRadius > 0) {
+            put(
+                ConfigSchema.KEY_SKEL_LOD_RADIUS,
+                ParamSpec.SKEL_LOD_RADIUS_VALUES[params.distSkelLodRadius.coerceIn(0, ParamSpec.DISTANCE_TIER_MAX)],
+            )
+        } else {
+            drop(ConfigSchema.KEY_SKEL_LOD_RADIUS)
+        }
+    }
+
+    /**
+     * 内存与纹理：固定纹理池上限，避免流送池无限涨；同时压低单次流送的临时内存。
+     *
+     * 只在用户选择了纹理池时接管；选“默认”时把这几个键全部删掉，
+     * 防止降档后旧值留在文件里继续生效。
+     */
+    private fun applyMemoryCvars(doc: IniDocument, params: GfxParams) {
+        val s = ConfigSchema.SECTION_CONSOLE_VARS
+        val managed = listOf(
+            ConfigSchema.KEY_STREAMING_FIXED_POOL,
+            ConfigSchema.KEY_STREAMING_POOL,
+            ConfigSchema.KEY_STREAMING_TEMP_MEMORY,
+            ConfigSchema.KEY_STREAMING_SCREEN_SIZE,
+        )
+        if (params.streamingPoolMb > 0) {
+            doc.set(ConfigSchema.KEY_STREAMING_FIXED_POOL, "1", s)
+            doc.set(ConfigSchema.KEY_STREAMING_POOL, params.streamingPoolMb.toString(), s)
+            doc.set(ConfigSchema.KEY_STREAMING_TEMP_MEMORY, "32", s)
+            doc.set(ConfigSchema.KEY_STREAMING_SCREEN_SIZE, "1920", s)
+        } else {
+            managed.forEach { doc.remove(it, s) }
+        }
+
+        if (params.streamingDropMips) {
+            doc.set(ConfigSchema.KEY_STREAMING_DROP_MIPS, "1", s)
+        } else {
+            doc.remove(ConfigSchema.KEY_STREAMING_DROP_MIPS, s)
+        }
+
+        if (params.streamingMipBias > 0) {
+            doc.set(ConfigSchema.KEY_STREAMING_MIP_BIAS, params.streamingMipBias.toString(), s)
+        } else {
+            doc.remove(ConfigSchema.KEY_STREAMING_MIP_BIAS, s)
+        }
+    }
+
+    /**
+     * 阴影质量：只写真正随档位变化的四项（分辨率/CSM 分辨率/距离/剔除阈值）。
+     * 级联数（引擎上限 4）与过渡系数（上限 1.0）在所有档位都是同一个值，写了也没区别，不控制。
+     */
+    private fun applyShadowCvars(doc: IniDocument, params: GfxParams) {
+        val s = ConfigSchema.SECTION_CONSOLE_VARS
+        val keys = listOf(
+            ConfigSchema.KEY_SHADOW_MAX_RESOLUTION,
+            ConfigSchema.KEY_SHADOW_MAX_CSM_RESOLUTION,
+            ConfigSchema.KEY_SHADOW_DISTANCE_SCALE,
+            ConfigSchema.KEY_SHADOW_RADIUS_THRESHOLD,
+        )
+        if (params.shadowQuality > 0) {
+            val tier = ParamSpec.SHADOW_TIERS[params.shadowQuality.coerceIn(0, ParamSpec.QUALITY_TIER_MAX)]
+            doc.set(ConfigSchema.KEY_SHADOW_MAX_RESOLUTION, trimFloat(tier.maxResolution), s)
+            doc.set(ConfigSchema.KEY_SHADOW_MAX_CSM_RESOLUTION, trimFloat(tier.maxCsmResolution), s)
+            doc.set(ConfigSchema.KEY_SHADOW_DISTANCE_SCALE, trimFloat(tier.distanceScale), s)
+            doc.set(ConfigSchema.KEY_SHADOW_RADIUS_THRESHOLD, trimFloat(tier.radiusThreshold), s)
+        } else {
+            keys.forEach { doc.remove(it, s) }
+        }
+    }
+
+    /**
+     * 反射质量：三档全部高于官方最高档。核心是 `r.SSR.MaxRoughness`（官方 0.4，只有很光滑的
+     * 表面才出反射）和 `r.SkyLight.CubemapMaxResolution`（官方 128），再配 SSR 质量、SSGI 质量、
+     * 反射捕获分辨率、去噪采样数与 VRS 降采样。
+     *
+     * 移动端 SSR 开关（官方已是 1）、Lumen 反射（移动端不启用）、SSR 半分辨率（官方已是 0）
+     * 这几项各档相同或无效，不纳入。
+     */
+    private fun applyReflectionCvars(doc: IniDocument, params: GfxParams) {
+        val s = ConfigSchema.SECTION_CONSOLE_VARS
+        val keys = listOf(
+            ConfigSchema.KEY_SSR_QUALITY,
+            ConfigSchema.KEY_SSGI_QUALITY,
+            ConfigSchema.KEY_REFLECTION_CAPTURE_RES,
+            ConfigSchema.KEY_SSR_MAX_ROUGHNESS,
+            ConfigSchema.KEY_REFLECTION_DENOISER_SAMPLES,
+            ConfigSchema.KEY_VRS_SSR,
+            ConfigSchema.KEY_SKYLIGHT_CUBEMAP_RES,
+        )
+        if (params.reflectionQuality > 0) {
+            val tier = ParamSpec.REFLECTION_TIERS[params.reflectionQuality.coerceIn(0, ParamSpec.QUALITY_TIER_MAX)]
+            doc.set(ConfigSchema.KEY_SSR_QUALITY, trimFloat(tier.ssrQuality), s)
+            doc.set(ConfigSchema.KEY_SSGI_QUALITY, trimFloat(tier.ssgiQuality), s)
+            doc.set(ConfigSchema.KEY_REFLECTION_CAPTURE_RES, trimFloat(tier.captureResolution), s)
+            doc.set(ConfigSchema.KEY_SSR_MAX_ROUGHNESS, trimFloat(tier.maxRoughness), s)
+            doc.set(ConfigSchema.KEY_REFLECTION_DENOISER_SAMPLES, trimFloat(tier.denoiserSamples), s)
+            doc.set(ConfigSchema.KEY_VRS_SSR, trimFloat(tier.vrsSsr), s)
+            doc.set(ConfigSchema.KEY_SKYLIGHT_CUBEMAP_RES, trimFloat(tier.skyLightCubemap), s)
+        } else {
+            keys.forEach { doc.remove(it, s) }
+        }
+    }
+
+    /**
+     * 综合光照效果：只有开/关。开=下发一组中等质量预设；关=把这些键全部删除（不改游戏设置）。
+     * 预设覆盖间接光、天空/大气、云雾、光照函数、后处理和观感类参数。
+     */
+    private fun applyLightingCvars(doc: IniDocument, params: GfxParams) {
+        val s = ConfigSchema.SECTION_CONSOLE_VARS
+        if (params.lightingEffects) {
+            ParamSpec.LIGHTING_PRESET.forEach { (key, value) -> doc.set(key, value, s) }
+        } else {
+            ParamSpec.LIGHTING_PRESET.forEach { (key, _) -> doc.remove(key, s) }
+        }
     }
 
     /**
@@ -211,12 +619,46 @@ object ConfigCodec {
         doc.set(ConfigSchema.KEY_R_SCREEN_PERCENT_GLOBAL, percent, ConfigSchema.SECTION_CONSOLE_VARS)
         doc.set(ConfigSchema.KEY_R_SECONDARY_PERCENT_GLOBAL, percent, ConfigSchema.SECTION_CONSOLE_VARS)
 
+        // [ConsoleVariables] 的优先级高于设备档案（SetByConsoleVariablesIni > SetByDeviceProfile），
+        // 所以真正决定渲染分辨率的那颗 r.MobileContentScaleFactor 也要在这里写一份：
+        // 机型档案匹配不上时，这是唯一还能把倍率压上去的入口。
+        doc.set(ConfigSchema.KEY_CONTENT_SCALE, trimFloat(params.renderScale), ConfigSchema.SECTION_CONSOLE_VARS)
+
+        // 再写一份到 [SystemSettings]：这一段的 CVar 在设备档案之后应用，优先级更高。
+        // 天玑（Mali / Immortalis）机型匹配不到我们的 DeviceProfiles 段，
+        // 只有这样才能把分辨率真正压上去（实测有效）。
+        doc.set(ConfigSchema.KEY_R_SCREEN_PERCENT_GLOBAL, percent, ConfigSchema.SECTION_SYSTEM_SETTINGS)
+        doc.set(ConfigSchema.KEY_R_SECONDARY_PERCENT_GLOBAL, percent, ConfigSchema.SECTION_SYSTEM_SETTINGS)
+        doc.set(ConfigSchema.KEY_CONTENT_SCALE, trimFloat(params.renderScale), ConfigSchema.SECTION_SYSTEM_SETTINGS)
+
+        // 抗锯齿「关闭」：只改 Graphics_AntiAliasing 不一定生效，把两个 CVar 一起压成 0。
+        if (params.antiAliasing.disablesCvars) {
+            doc.set(ConfigSchema.KEY_AA_CVAR, "0", ConfigSchema.SECTION_CONSOLE_VARS)
+            doc.set(ConfigSchema.KEY_MOBILE_AA_CVAR, "0", ConfigSchema.SECTION_CONSOLE_VARS)
+        } else {
+            doc.remove(ConfigSchema.KEY_AA_CVAR, ConfigSchema.SECTION_CONSOLE_VARS)
+            doc.remove(ConfigSchema.KEY_MOBILE_AA_CVAR, ConfigSchema.SECTION_CONSOLE_VARS)
+        }
+
+        // 游戏设置里那两行读的不是 bANFSR / bANFFRC，而是这两个 CVar：
+        //   「ANF 超分」←→ r.AIFF.Enabled
+        //   「ANF 插帧」←→ r.AIFF.FRC.Enable
+        // 注意：Enabled 同时是 SupportSR/SupportFRC 的总闸门（为 0 时两行都不出现），
+        // 所以只要任一开关打开就必须写 1，不能跟着超分开关关掉。
+        // 插帧以前从来没写过 FRC.Enable，导致插帧开关在游戏里没有对应项——
+        // 现在补上，让「插帧」开关真正控制「插帧」那一行。
         if (params.anfSr || params.anfFrc) {
             doc.set(ConfigSchema.KEY_AIFF_ALLOWED, "1", ConfigSchema.SECTION_CONSOLE_VARS)
             doc.set(ConfigSchema.KEY_AIFF_ENABLED, "1", ConfigSchema.SECTION_CONSOLE_VARS)
+            doc.set(
+                ConfigSchema.KEY_AIFF_FRC_ENABLE,
+                if (params.anfFrc) "1" else "0",
+                ConfigSchema.SECTION_CONSOLE_VARS,
+            )
         } else {
             doc.remove(ConfigSchema.KEY_AIFF_ALLOWED, ConfigSchema.SECTION_CONSOLE_VARS)
             doc.remove(ConfigSchema.KEY_AIFF_ENABLED, ConfigSchema.SECTION_CONSOLE_VARS)
+            doc.remove(ConfigSchema.KEY_AIFF_FRC_ENABLE, ConfigSchema.SECTION_CONSOLE_VARS)
         }
     }
 
@@ -239,6 +681,7 @@ object ConfigCodec {
         params: GfxParams,
         screenWidth: Int,
         screenHeight: Int,
+        requiredProfiles: List<String> = emptyList(),
     ): Triple<String, String, String> {
         val percent = ParamSpec.screenPercentage(params.renderScale)
 
@@ -247,6 +690,8 @@ object ConfigCodec {
         deviceText = replaceCvar(deviceText, ConfigSchema.KEY_SECONDARY_PERCENT, percent.toString())
         deviceText = replaceCvar(deviceText, ConfigSchema.KEY_R_SCREEN_PERCENT, percent.toString())
         deviceText = stripDeadDeviceCvars(deviceText)
+        // 游戏实际匹配到的档案名如果不在模板里，补一段；否则这份配置永远不会被执行。
+        deviceText = ensureProfileSections(deviceText, requiredProfiles, trimFloat(params.renderScale), percent.toString())
 
         val gDoc = IniDocument.parse(gameUser)
         val gAnchor = if (gDoc.hasSection(ConfigSchema.SECTION_GAME_USER)) {
@@ -255,7 +700,6 @@ object ConfigCodec {
             null
         }
         gDoc.set(ConfigSchema.KEY_FRAME_RATE, f6(params.frameRateLimit), gAnchor)
-        gDoc.set(ConfigSchema.KEY_VSYNC, bool(params.useVSync), gAnchor)
         gDoc.set(ConfigSchema.KEY_DYNAMIC_RES, "False", gAnchor)
         gDoc.set(ConfigSchema.KEY_SCREEN_PERCENT, percent.toString(), gAnchor)
         gDoc.set(ConfigSchema.KEY_AFME, bool(params.frameGeneration), gAnchor)
@@ -265,6 +709,7 @@ object ConfigCodec {
         gDoc.set(ConfigSchema.KEY_QUALITY, params.qualityPreset.toString(), gAnchor)
         writeScalability(gDoc, params)
         gDoc.set(ConfigSchema.KEY_NPC_QUALITY, params.npcQuality.toString(), gAnchor)
+        writeGameSettings(gDoc, params, gAnchor)
         gDoc.set(ConfigSchema.KEY_AA_METHOD, params.antiAliasing.iniValue, gAnchor)
         gDoc.set(ConfigSchema.KEY_ANF_SR, bool(params.anfSr), gAnchor)
         gDoc.set(ConfigSchema.KEY_ANF_FRC, bool(params.anfFrc), gAnchor)
@@ -285,6 +730,14 @@ object ConfigCodec {
         eDoc.set(ConfigSchema.KEY_COLOR_MID, trimFloat(params.colorMid), eAnchor)
         eDoc.set(ConfigSchema.KEY_COLOR_MAX, trimFloat(params.colorMax), eAnchor)
         applyAnfCvars(eDoc, params)
+        // 首次接管时也要把距离增强写进去，否则用户选的档位会被初始化流程吞掉。
+        applyDistanceCvars(eDoc, params)
+        applyMemoryCvars(eDoc, params)
+        // 阴影/反射/综合光照同样必须写：初始化时如果把用户已选档位丢了，
+        // 写回读校验（verify）就会对不上，用户看到的就是"初始化写入完成但校验未通过"。
+        applyShadowCvars(eDoc, params)
+        applyReflectionCvars(eDoc, params)
+        applyLightingCvars(eDoc, params)
 
         return Triple(gDoc.toText(), deviceText, eDoc.toText())
     }
@@ -296,7 +749,6 @@ object ConfigCodec {
             appendLine("[${ConfigSchema.SECTION_GAME_USER}]")
             appendLine("Version=5")
             appendLine("${ConfigSchema.KEY_FRAME_RATE}=${f6(params.frameRateLimit)}")
-            appendLine("${ConfigSchema.KEY_VSYNC}=${bool(params.useVSync)}")
             appendLine("${ConfigSchema.KEY_DYNAMIC_RES}=False")
             appendLine("${ConfigSchema.KEY_SCREEN_PERCENT}=${ParamSpec.screenPercentage(params.renderScale)}")
             appendLine("${ConfigSchema.KEY_RES_X}=$screenWidth")

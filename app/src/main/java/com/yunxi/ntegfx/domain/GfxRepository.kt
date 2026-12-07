@@ -1,49 +1,62 @@
 package com.yunxi.ntegfx.domain
 
 import android.content.Context
-import com.yunxi.ntegfx.core.config.ConfigCipher
+import android.util.Log
 import com.yunxi.ntegfx.core.config.ConfigClassifier
 import com.yunxi.ntegfx.core.config.ConfigCodec
 import com.yunxi.ntegfx.core.config.ConfigSchema
+import com.yunxi.ntegfx.core.config.DeviceProfileProbe
 import com.yunxi.ntegfx.core.config.GameIniCipher
+import com.yunxi.ntegfx.core.config.IniDocument
+import com.yunxi.ntegfx.core.device.DeviceLimit
+import com.yunxi.ntegfx.core.lsp.LspActivation
 import com.yunxi.ntegfx.core.log.Logx
 import com.yunxi.ntegfx.core.root.AnfPatcher
 import com.yunxi.ntegfx.core.root.FileOpResult
 import com.yunxi.ntegfx.core.root.RootDetector
 import com.yunxi.ntegfx.core.root.RootFileOperator
+import com.yunxi.ntegfx.data.AaMethod
 import com.yunxi.ntegfx.data.ApplyProgress
 import com.yunxi.ntegfx.data.ApplyResult
 import com.yunxi.ntegfx.data.ApplyStage
 import com.yunxi.ntegfx.data.Channel
+import com.yunxi.ntegfx.data.ChannelKind
 import com.yunxi.ntegfx.data.ConfigSnapshot
 import com.yunxi.ntegfx.data.ConfigState
 import com.yunxi.ntegfx.data.GfxParams
+import com.yunxi.ntegfx.data.ParamKey
 import com.yunxi.ntegfx.data.ParamSpec
 import com.yunxi.ntegfx.data.ScalabilityGroup
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 /**
  * 业务编排：检测 → 读取 → 应用 → 校验 → 一键恢复。
- * 所有 root 操作串行执行，失败时按规格 5.4 回滚已写入文件的权限。
+ * 配置变更串行执行，写入或校验失败时恢复原始文件。
  */
 class GfxRepository(private val context: Context) {
 
     private val ops = RootFileOperator()
+    private val configMutation = Mutex()
+
+    private suspend fun <T> mutateConfig(block: suspend () -> T): T =
+        withContext(Dispatchers.IO) { configMutation.withLock { block() } }
 
     // ------------------------------------------------------------ 环境
 
-    fun isInstalled(channel: Channel): Boolean = runCatching {
-        context.packageManager.getPackageInfo(channel.pkg, 0)
+    fun isInstalled(channel: Channel, pkg: String = channel.pkg): Boolean = runCatching {
+        context.packageManager.getPackageInfo(pkg, 0)
     }.isSuccess
 
-    fun gameVersion(channel: Channel): String? = runCatching {
-        context.packageManager.getPackageInfo(channel.pkg, 0).versionName
+    fun gameVersion(channel: Channel, pkg: String = channel.pkg): String? = runCatching {
+        context.packageManager.getPackageInfo(pkg, 0).versionName
     }.getOrNull()
 
-    fun gameUid(channel: Channel): Int? = runCatching {
-        context.packageManager.getApplicationInfo(channel.pkg, 0).uid
+    fun gameUid(channel: Channel, pkg: String = channel.pkg): Int? = runCatching {
+        context.packageManager.getApplicationInfo(pkg, 0).uid
     }.getOrNull()
 
     fun screenSize(): Pair<Int, Int> {
@@ -55,9 +68,27 @@ class GfxRepository(private val context: Context) {
 
     // ------------------------------------------------------------ 检测
 
-    suspend fun detect(channel: Channel, rootGranted: Boolean): ConfigSnapshot = withContext(Dispatchers.IO) {
-        val pkgInstalled = isInstalled(channel)
-        val version = gameVersion(channel)
+    suspend fun detect(
+        channel: Channel,
+        rootGranted: Boolean,
+        pkg: String = channel.pkg,
+    ): ConfigSnapshot = withContext(Dispatchers.IO) {
+        val pkgInstalled = isInstalled(channel, pkg)
+        val version = gameVersion(channel, pkg)
+
+        // 蓝色星原 / 星布谷地都没有 UE 的 ini 配置：前者走 LSPosed，后者走 PlayerPrefs，
+        // 这里只回报安装状态，不碰 UE 目录、不解密、不判状态。
+        if (channel.kind != ChannelKind.UE_INI) {
+            return@withContext ConfigSnapshot(
+                channel = channel,
+                installed = pkgInstalled,
+                // ORIGINAL 让首页不显示「去初始化」提示；这个通道本来就没有 ini 可初始化。
+                state = ConfigState.ORIGINAL,
+                gameVersion = version,
+                ownerUid = gameUid(channel, pkg),
+            )
+        }
+
         val dir = channel.configDir
 
         if (!rootGranted) {
@@ -72,7 +103,7 @@ class GfxRepository(private val context: Context) {
         val dirSnapshot = ops.readConfigDir(dir)
 
         if (dirSnapshot.error != null) {
-            Logx.e(Logx.Module.FILE, "读取配置目录失败", dirSnapshot.error)
+            Logx.e(Logx.Module.FILE, "读取配置失败", dirSnapshot.error)
             return@withContext ConfigSnapshot(
                 channel = channel,
                 installed = pkgInstalled,
@@ -82,7 +113,7 @@ class GfxRepository(private val context: Context) {
         }
 
         if (!dirSnapshot.dirExists) {
-            Logx.w(Logx.Module.FILE, "配置目录不存在", dir)
+            Logx.w(Logx.Module.FILE, "配置不存在", dir)
             runCatching {
                 ops.diagnose(channel.pkg).forEachIndexed { index, line ->
                     Logx.i(Logx.Module.FILE, "诊断#$index", line.take(240))
@@ -93,7 +124,7 @@ class GfxRepository(private val context: Context) {
                 installed = pkgInstalled,
                 dirExists = false,
                 gameVersion = version,
-                detail = "配置目录不存在：$dir",
+                detail = "配置不存在：\$dir",
             )
         }
 
@@ -107,7 +138,7 @@ class GfxRepository(private val context: Context) {
 
         Logx.i(
             Logx.Module.FILE,
-            "配置目录读取",
+            "配置读取",
             "文件=${dirSnapshot.files.keys.joinToString(",")}",
             "GameUserSettings=${gameRaw?.length ?: -1}B(密文=${GameIniCipher.looksEncrypted(gameRaw)}) " +
                 "DeviceProfiles=${deviceRaw?.length ?: -1}B Engine=${engineRaw?.length ?: -1}B",
@@ -139,10 +170,14 @@ class GfxRepository(private val context: Context) {
             if (!ConfigClassifier.isPlainText(engineText)) add(ConfigSchema.FILE_ENGINE)
         }
 
+        // 上次启动时游戏实际匹配到的机型档案：和写进 DeviceProfiles 的段名对不上，
+        // 说明这份配置根本没被执行（分辨率不生效就是这个原因）。
+        val profile = DeviceProfileProbe.probe(channel.logDir)
+
         Logx.i(
             Logx.Module.CONFIG,
             "检测完成",
-            "区服=${channel.pkg} 状态=$state",
+            "区服=${channel.pkg} 状态=$state 机型档案=${profile ?: "-"}",
             if (initialized) "渲染倍率=${ConfigCodec.readCvar(deviceText, ConfigSchema.KEY_CONTENT_SCALE)} CVar段数=${ConfigCodec.countCvar(deviceText, ConfigSchema.KEY_CONTENT_SCALE)}"
             else "待初始化=${missing.joinToString(",")}",
         )
@@ -155,9 +190,10 @@ class GfxRepository(private val context: Context) {
             params = params,
             gameVersion = version,
             ownerUid = gameUid(channel),
+            deviceProfile = profile,
             detail = when {
                 initialized -> null
-                state == ConfigState.UNKNOWN -> "配置文件格式异常，建议先执行一键恢复"
+                state == ConfigState.UNKNOWN -> "关键参数异常，请重新初始化"
                 else -> "待初始化：${missing.joinToString("、")}"
             },
         )
@@ -166,78 +202,75 @@ class GfxRepository(private val context: Context) {
     // ------------------------------------------------------------ 初始化
 
     /**
-     * 首次接管：把内置的三份明文配置写入游戏目录并锁定。
+     * 首次接管：从本地构建提供的模板初始化游戏配置。
      * 仅在缺失或密文状态下由 UI 触发，已有明文文件的用户不会被覆盖。
      */
     suspend fun initialize(
         channel: Channel,
         params: GfxParams,
         onProgress: (ApplyProgress) -> Unit,
-    ): ApplyResult = withContext(Dispatchers.IO) {
+    ): ApplyResult = mutateConfig {
+        if (!GameIniCipher.hasKey) {
+            return@mutateConfig ApplyResult(false, "当前构建未配置游戏 INI 密钥", ApplyStage.VERIFY_ENV)
+        }
         val started = System.currentTimeMillis()
         val root = RootDetector.detect()
         if (!root.granted) {
-            return@withContext ApplyResult(false, "Root 权限已失效，请重新授权", ApplyStage.VERIFY_ENV)
+            return@mutateConfig ApplyResult(false, "Root 权限已失效，请重新授权", ApplyStage.VERIFY_ENV)
+        }
+        if (!LspActivation.active(context, channel.pkg)) {
+            return@mutateConfig ApplyResult(
+                false,
+                "请先在 LSPosed 中启用「异环画质助手」并勾选异环",
+                ApplyStage.VERIFY_ENV,
+            )
         }
 
-        onProgress(ApplyProgress(ApplyStage.VERIFY_ENV, 6, "读取内置配置模板"))
+        onProgress(ApplyProgress(ApplyStage.VERIFY_ENV, 6, "读取内置配置"))
         val templateGame = readTemplate(ConfigSchema.FILE_GAME_USER)
         val templateDevice = readTemplate(ConfigSchema.FILE_DEVICE)
         val templateEngine = readTemplate(ConfigSchema.FILE_ENGINE)
         if (templateGame == null || templateDevice == null || templateEngine == null) {
-            Logx.e(Logx.Module.CONFIG, "内置模板缺失")
-            return@withContext ApplyResult(false, "内置配置模板缺失，请重新安装应用", ApplyStage.VERIFY_ENV)
+            return@mutateConfig ApplyResult(false, "当前构建未包含初始化模板", ApplyStage.VERIFY_ENV)
         }
 
+        if (ops.isProcessRunning(channel.pkg)) {
+            return@mutateConfig ApplyResult(false, "请先完全退出游戏再执行", ApplyStage.VERIFY_ENV)
+        }
         val dir = channel.configDir
         val mkdir = ops.mkdirs(dir)
         if (!mkdir.success) {
-            return@withContext ApplyResult(false, "无法创建配置目录", ApplyStage.VERIFY_ENV)
+            return@mutateConfig ApplyResult(false, "无法创建文件", ApplyStage.VERIFY_ENV)
         }
 
+        // 机型限制（红魔统一 60 帧）：写盘与校验都用生效参数，避免回读对不上
+        val effective = params.copy(
+            frameRateLimit = DeviceLimit.applyFrameRateLimit(params.frameRateLimit),
+        )
         val (width, height) = screenSize()
+        val deviceProfile = DeviceProfileProbe.probe(channel.logDir)
         val (gameContent, deviceContent, engineContent) = ConfigCodec.prepareTemplate(
             gameUser = templateGame,
             device = templateDevice,
             engine = templateEngine,
-            params = params,
+            params = effective,
             screenWidth = width,
             screenHeight = height,
+            requiredProfiles = listOfNotNull(deviceProfile),
+        )
+        Logx.i(
+            Logx.Module.CONFIG,
+            "机型段写入",
+            "游戏匹配=${deviceProfile ?: "未知"} CVar段数=${ConfigCodec.countCvar(deviceContent, ConfigSchema.KEY_CONTENT_SCALE)}",
+            if (deviceProfile == null) "日志里没有匹配结果，只写模板已有段" else "已写入",
         )
 
-        onProgress(ApplyProgress(ApplyStage.WRITE_TEMP, 28, "写入 GameUserSettings.ini"))
-        val gameResult = ops.writeAtomic("$dir/${ConfigSchema.FILE_GAME_USER}", GameIniCipher.encrypt(gameContent))
-        logOp("初始化 GameUserSettings.ini", gameResult)
-        if (!gameResult.success) {
-            return@withContext ApplyResult(false, "写入 GameUserSettings.ini 失败：${gameResult.message}", ApplyStage.WRITE_TEMP)
-        }
-
-        onProgress(ApplyProgress(ApplyStage.ATOMIC_REPLACE, 58, "写入 DeviceProfiles.ini"))
-        val deviceResult = ops.writeAtomic("$dir/${ConfigSchema.FILE_DEVICE}", GameIniCipher.encrypt(deviceContent))
-        logOp("初始化 DeviceProfiles.ini", deviceResult)
-        if (!deviceResult.success) {
-            return@withContext ApplyResult(false, "写入 DeviceProfiles.ini 失败：${deviceResult.message}", ApplyStage.ATOMIC_REPLACE)
-        }
-
-        onProgress(ApplyProgress(ApplyStage.LOCK, 82, "写入 Engine.ini 并锁定"))
-        val engineResult = ops.writeAtomic("$dir/${ConfigSchema.FILE_ENGINE}", GameIniCipher.encrypt(engineContent))
-        logOp("初始化 Engine.ini", engineResult)
-        if (!engineResult.success) {
-            return@withContext ApplyResult(false, "写入 Engine.ini 失败：${engineResult.message}", ApplyStage.LOCK)
-        }
-
-        onProgress(ApplyProgress(ApplyStage.VERIFY_RESULT, 94, "校验三份文件"))
-        val verify = verify(
-            "$dir/${ConfigSchema.FILE_GAME_USER}",
-            "$dir/${ConfigSchema.FILE_DEVICE}",
-            "$dir/${ConfigSchema.FILE_ENGINE}",
-            params,
+        val result = writeConfigs(
+            channel, effective, deviceProfile, started, onProgress,
+            Triple(gameContent, deviceContent, engineContent), initializing = true,
         )
-        val duration = System.currentTimeMillis() - started
-        if (!verify) {
-            Logx.e(Logx.Module.CONFIG, "初始化校验未通过", null, null, duration)
-            return@withContext ApplyResult(false, "初始化写入完成但校验未通过，请检查日志", ApplyStage.VERIFY_RESULT, duration)
-        }
+        if (!result.success) return@mutateConfig result
+        val duration = result.durationMs
 
         Logx.i(
             Logx.Module.CONFIG,
@@ -247,13 +280,13 @@ class GfxRepository(private val context: Context) {
             duration,
         )
         onProgress(ApplyProgress(ApplyStage.DONE, 100, "初始化完成"))
-        ApplyResult(true, "初始化完成，配置已写入并锁定", null, duration)
+        result
     }
 
-    /** 模板以 AES-GCM 密文随包分发，读入时解密（见 ConfigCipher）。 */
     private fun readTemplate(name: String): String? = runCatching {
-        val bin = name.replace(".ini", ".bin")
-        ConfigCipher.read(context, bin).removePrefix("\uFEFF")
+        context.assets.open("config/$name").bufferedReader(Charsets.UTF_8).use { reader ->
+            reader.readText().removePrefix("\uFEFF")
+        }
     }.getOrNull()
 
     // ------------------------------------------------------------ 应用
@@ -262,25 +295,33 @@ class GfxRepository(private val context: Context) {
         channel: Channel,
         prev: GfxParams?,
         target: GfxParams,
-        ownerUid: Int?,
         onProgress: (ApplyProgress) -> Unit,
-    ): ApplyResult = withContext(Dispatchers.IO) {
+    ): ApplyResult = mutateConfig {
+        if (!GameIniCipher.hasKey) {
+            return@mutateConfig ApplyResult(false, "当前构建未配置游戏 INI 密钥", ApplyStage.VERIFY_ENV)
+        }
         val started = System.currentTimeMillis()
-        val uid = ownerUid ?: gameUid(channel)
-
-        onProgress(ApplyProgress(ApplyStage.VERIFY_ENV, 4, "校验 Root 与配置目录"))
+        onProgress(ApplyProgress(ApplyStage.VERIFY_ENV, 4, "校验中"))
         val root = RootDetector.detect()
         if (!root.granted) {
             Logx.e(Logx.Module.ROOT, "应用中止", "Root 未授权")
-            return@withContext ApplyResult(false, "Root 权限已失效，请重新授权", ApplyStage.VERIFY_ENV)
+            return@mutateConfig ApplyResult(false, "Root 权限已失效，请重新授权", ApplyStage.VERIFY_ENV)
         }
 
         val dir = channel.configDir
         if (ops.isProcessRunning(channel.pkg)) {
             Logx.e(Logx.Module.FILE, "应用中止", "游戏进程运行中", channel.pkg)
-            return@withContext ApplyResult(
+            return@mutateConfig ApplyResult(
                 false,
-                "请先完全退出游戏再应用配置，否则改动会在退出时被覆盖",
+                "请先完全退出游戏再执行",
+                ApplyStage.VERIFY_ENV,
+            )
+        }
+
+        if (!LspActivation.active(context, channel.pkg)) {
+            return@mutateConfig ApplyResult(
+                false,
+                "请先在 LSPosed 中启用「异环画质助手」并勾选异环",
                 ApplyStage.VERIFY_ENV,
             )
         }
@@ -290,125 +331,198 @@ class GfxRepository(private val context: Context) {
         if (target.anfSr || target.anfFrc) {
             val patchState = AnfPatcher.status(channel.pkg)
             if (patchState.state != AnfPatcher.State.PATCHED) {
-                anfNote = "尚未启用 ANF 补丁，游戏里可能看不到 ANF 开关"
+                anfNote = "尚未启用 ANF 补丁"
             }
             Logx.i(Logx.Module.FILE, "ANF 补丁状态", patchState.state.name, channel.pkg)
         }
         val dirSnapshot = ops.readConfigDir(dir)
+        if (dirSnapshot.error != null) {
+            return@mutateConfig ApplyResult(false, dirSnapshot.error, ApplyStage.VERIFY_ENV)
+        }
         if (!dirSnapshot.dirExists) {
             Logx.e(Logx.Module.FILE, "应用中止", "配置目录不存在", dir)
-            return@withContext ApplyResult(
+            return@mutateConfig ApplyResult(
                 false,
-                "未检测到配置目录，请先启动一次游戏",
+                "未检测到游戏文件，请先启动一次游戏",
                 ApplyStage.VERIFY_ENV,
             )
         }
 
-        val gamePath = "$dir/${ConfigSchema.FILE_GAME_USER}"
-        val devicePath = "$dir/${ConfigSchema.FILE_DEVICE}"
-        val enginePath = "$dir/${ConfigSchema.FILE_ENGINE}"
-
         // 读回来的可能是密文，必须先解码；否则 ConfigClassifier.isPlainText() 判否，
         // build* 会退回内置模板，把用户已有的设置全部冲掉。
-        val existingGame = GameIniCipher.decodeIfNeeded(dirSnapshot.content(ConfigSchema.FILE_GAME_USER))
-        val existingDevice = GameIniCipher.decodeIfNeeded(dirSnapshot.content(ConfigSchema.FILE_DEVICE))
-        val existingEngine = GameIniCipher.decodeIfNeeded(dirSnapshot.content(ConfigSchema.FILE_ENGINE))
+        val gameRaw = dirSnapshot.content(ConfigSchema.FILE_GAME_USER)
+        val deviceRaw = dirSnapshot.content(ConfigSchema.FILE_DEVICE)
+        val engineRaw = dirSnapshot.content(ConfigSchema.FILE_ENGINE)
+        val existingGame = GameIniCipher.decodeIfNeeded(gameRaw)
+        val existingDevice = GameIniCipher.decodeIfNeeded(deviceRaw)
+        val existingEngine = GameIniCipher.decodeIfNeeded(engineRaw)
+        if ((GameIniCipher.looksEncrypted(gameRaw) && existingGame == null) ||
+            (GameIniCipher.looksEncrypted(deviceRaw) && existingDevice == null) ||
+            (GameIniCipher.looksEncrypted(engineRaw) && existingEngine == null)
+        ) {
+            return@mutateConfig ApplyResult(false, "现有游戏配置无法解密", ApplyStage.VERIFY_ENV)
+        }
         val (width, height) = screenSize()
 
-        val written = mutableListOf<String>()
-        fun rollback() {
-            if (uid == null) return
-            written.forEach { path ->
-                val probe = ops.probe(path)
-                if (probe.exists && probe.owner == "root") {
-                    ops.unlock(path, uid)
-                }
-            }
-            if (written.isNotEmpty()) {
-                Logx.e(Logx.Module.FILE, "锁定失败，已回滚至原始权限", written.joinToString(", "))
-            }
-        }
+        // 机型限制（红魔统一 60 帧）：写盘、校验、diff 都按生效参数来
+        val effective = target.copy(
+            frameRateLimit = DeviceLimit.applyFrameRateLimit(target.frameRateLimit),
+        )
 
-        onProgress(ApplyProgress(ApplyStage.WRITE_TEMP, 18, "写入 GameUserSettings.ini"))
-        val gameContent = ConfigCodec.buildGameUserSettings(existingGame, target, width, height)
-        val gameResult = ops.writeAtomic(gamePath, GameIniCipher.encrypt(gameContent))
-        logOp("GameUserSettings.ini", gameResult)
-        if (!gameResult.success) {
-            rollback()
-            return@withContext ApplyResult(
-                false,
-                "写入 GameUserSettings.ini 失败：${gameResult.message}",
-                gameResult.failedStep()?.let { stageOf(it.name) } ?: ApplyStage.WRITE_TEMP,
-                System.currentTimeMillis() - started,
-            )
-        }
-        written += gamePath
+        // 画质页和游戏设置页共用一份 GUS。应用时只覆盖本次在 App 里改过的键，
+        // 其余沿用文件现值，避免""（反之同理）。
+        val current = ConfigCodec.parseParams(existingGame, existingDevice, existingEngine)
+        val changed = (prev?.let { target.diffFrom(it) } ?: emptyList()).map { it.key }.toSet()
+        fun <T> pick(key: ParamKey, app: T, file: T): T = if (key in changed) app else file
+        val merged = effective.copy(
+            npcQuality = pick(ParamKey.NPC_QUALITY, effective.npcQuality, current.npcQuality),
+            cameraShake = pick(ParamKey.CAMERA_SHAKE, effective.cameraShake, current.cameraShake),
+            damageFloats = pick(ParamKey.DAMAGE_FLOATS, effective.damageFloats, current.damageFloats),
+            npcDialogMark = pick(ParamKey.NPC_DIALOG_MARK, effective.npcDialogMark, current.npcDialogMark),
+            playerBufferList = pick(ParamKey.PLAYER_BUFFER, effective.playerBufferList, current.playerBufferList),
+            monsterBufferList = pick(ParamKey.MONSTER_BUFFER, effective.monsterBufferList, current.monsterBufferList),
+            lockDirection = pick(ParamKey.LOCK_DIRECTION, effective.lockDirection, current.lockDirection),
+            manualLockButton = pick(ParamKey.MANUAL_LOCK, effective.manualLockButton, current.manualLockButton),
+            aimAssist = pick(ParamKey.AIM_ASSIST, effective.aimAssist, current.aimAssist),
+            climbOnlyWhenFalling = pick(ParamKey.CLIMB_ONLY_FALLING, effective.climbOnlyWhenFalling, current.climbOnlyWhenFalling),
+            joystickMode = pick(ParamKey.JOYSTICK_MODE, effective.joystickMode, current.joystickMode),
+            resetCameraOnLock = pick(ParamKey.RESET_CAMERA_LOCK, effective.resetCameraOnLock, current.resetCameraOnLock),
+            autoModifyCamera = pick(ParamKey.AUTO_MODIFY_CAMERA, effective.autoModifyCamera, current.autoModifyCamera),
+            semiAutoThrottle = pick(ParamKey.SEMI_AUTO_THROTTLE, effective.semiAutoThrottle, current.semiAutoThrottle),
+            autoDrivingCamera = pick(ParamKey.AUTO_DRIVING_CAMERA, effective.autoDrivingCamera, current.autoDrivingCamera),
+            surroundSound = pick(ParamKey.SURROUND_SOUND, effective.surroundSound, current.surroundSound),
+            audioCulture = pick(ParamKey.AUDIO_CULTURE, effective.audioCulture, current.audioCulture),
+        )
 
-        onProgress(ApplyProgress(ApplyStage.ATOMIC_REPLACE, 48, "写入 DeviceProfiles.ini"))
-        val deviceContent = ConfigCodec.buildDeviceProfiles(existingDevice, target)
-        val deviceResult = ops.writeAtomic(devicePath, GameIniCipher.encrypt(deviceContent))
-        logOp("DeviceProfiles.ini", deviceResult)
-        if (!deviceResult.success) {
-            rollback()
-            return@withContext ApplyResult(
-                false,
-                "写入 DeviceProfiles.ini 失败：${deviceResult.message}",
-                ApplyStage.ATOMIC_REPLACE,
-                System.currentTimeMillis() - started,
-            )
-        }
-        written += devicePath
-
-        onProgress(ApplyProgress(ApplyStage.LOCK, 72, "写入 Engine.ini 并锁定"))
-        val engineContent = ConfigCodec.buildEngine(existingEngine, target)
-        val engineResult = ops.writeAtomic(enginePath, GameIniCipher.encrypt(engineContent))
-        logOp("Engine.ini", engineResult)
-        if (!engineResult.success) {
-            rollback()
-            return@withContext ApplyResult(
-                false,
-                "写入 Engine.ini 失败：${engineResult.message}",
-                ApplyStage.LOCK,
-                System.currentTimeMillis() - started,
-            )
-        }
-        written += enginePath
-
-        onProgress(ApplyProgress(ApplyStage.VERIFY_RESULT, 90, "校验写入结果"))
-        val verify = verify(gamePath, devicePath, enginePath, target)
-        val duration = System.currentTimeMillis() - started
+        val gameContent = ConfigCodec.buildGameUserSettings(existingGame, merged, width, height)
+        // 先问游戏「你匹配到的是哪一段」，缺段就补段；否则整份档案都不会执行。
+        val deviceProfile = DeviceProfileProbe.probe(channel.logDir)
+        val deviceContent = ConfigCodec.buildDeviceProfiles(
+            existingDevice,
+            effective,
+            template = readTemplate(ConfigSchema.FILE_DEVICE),
+            requiredProfiles = listOfNotNull(deviceProfile),
+        )
+        // 这一段是「分辨率到底会不会生效」的直接证据：段名对不上，写多少条 CVar 都是死的。
+        Logx.i(
+            Logx.Module.CONFIG,
+            "机型段写入",
+            "游戏匹配=${deviceProfile ?: "未知"} CVar段数=${ConfigCodec.countCvar(deviceContent, ConfigSchema.KEY_CONTENT_SCALE)}",
+            when {
+                deviceProfile == null -> "日志里没有匹配结果，只写模板已有段"
+                deviceContent.contains("[${deviceProfile}${ConfigSchema.SECTION_DEVICE_SUFFIX}]") -> "已写入"
+                else -> "缺失"
+            },
+            null,
+        )
+        val engineContent = ConfigCodec.buildEngine(existingEngine, effective)
+        val result = writeConfigs(
+            channel, merged, deviceProfile, started, onProgress,
+            Triple(gameContent, deviceContent, engineContent), initializing = false, anfNote = anfNote,
+        )
+        if (!result.success) return@mutateConfig result
+        val duration = result.durationMs
 
         val diffSummary = prev?.let { p ->
-            target.diffFrom(p).joinToString(", ") { "${it.key}: ${it.from} -> ${it.to}" }
+            merged.diffFrom(p).joinToString(", ") { "${it.key}: ${it.from} -> ${it.to}" }
         } ?: "首次应用"
-        Logx.i(Logx.Module.CONFIG, "应用配置", diffSummary, if (verify) "成功" else "校验未通过", duration)
+        Logx.i(Logx.Module.CONFIG, "应用配置", diffSummary, "成功", duration)
+        onProgress(ApplyProgress(ApplyStage.DONE, 100, "已完成"))
+        result
+    }
 
-        if (!verify) {
-            onProgress(ApplyProgress(ApplyStage.FAILED, 100, "校验未通过"))
-            return@withContext ApplyResult(
-                false,
-                "配置可能未生效，请重启游戏后再确认",
-                ApplyStage.VERIFY_RESULT,
-                duration,
-            )
+    private suspend fun writeConfigs(
+        channel: Channel,
+        expected: GfxParams,
+        deviceProfile: String?,
+        started: Long,
+        onProgress: (ApplyProgress) -> Unit,
+        contents: Triple<String, String, String>,
+        initializing: Boolean,
+        anfNote: String? = null,
+    ): ApplyResult {
+        val dir = channel.configDir
+        // 先构建全部文件，避免在部分落盘之后才开始编码下一个文件。
+        val files = listOf(
+            ConfigSchema.FILE_GAME_USER to GameIniCipher.encrypt(contents.first),
+            ConfigSchema.FILE_DEVICE to GameIniCipher.encrypt(contents.second),
+            ConfigSchema.FILE_ENGINE to GameIniCipher.encrypt(contents.third),
+        )
+        val operation = if (initializing) "initialize" else "apply"
+        val backup = ops.backupConfigs(dir).getOrElse {
+            Log.w("NteGfxConfig", "pkg=${channel.pkg} operation=$operation stage=backup result=failed")
+            return ApplyResult(false, it.message ?: "备份配置失败", ApplyStage.VERIFY_ENV)
+        }
+        val paths = files.map { (name, _) -> "$dir/$name" }
+        val stages = listOf(ApplyStage.WRITE_TEMP, ApplyStage.ATOMIC_REPLACE, ApplyStage.LOCK)
+        val percents = if (initializing) listOf(28, 58, 82) else listOf(18, 48, 72)
+        var committed = false
+        var rollback: FileOpResult? = null
+        val outcome = try {
+            val failed = files.withIndex().firstNotNullOfOrNull { (index, file) ->
+                val (name, content) = file
+                onProgress(ApplyProgress(stages[index], percents[index], "写入 $name"))
+                val result = ops.writeAtomic(paths[index], content)
+                logOp(name, result)
+                if (result.success) null else ApplyResult(
+                    false,
+                    "写入 $name 失败：${result.message}",
+                    result.failedStep()?.let { stageOf(it.name) } ?: stages[index],
+                )
+            }
+            failed ?: run {
+                onProgress(ApplyProgress(ApplyStage.VERIFY_RESULT, if (initializing) 94 else 90, "校验写入结果"))
+                val verify = verify(paths[0], paths[1], paths[2], expected, deviceProfile)
+                if (!verify.ok) {
+                    ApplyResult(false, "配置校验未通过：${verify.summary()}", ApplyStage.VERIFY_RESULT)
+                } else {
+                    prepareGsr(channel, expected).fold(
+                        onSuccess = {
+                            committed = true
+                            val baseMessage = if (initializing) "初始化完成" else "配置已生效并锁定"
+                            val message = when {
+                                it -> "$baseMessage，已关闭 ANF 补丁以启用 GSR"
+                                anfNote != null -> "$baseMessage；$anfNote"
+                                else -> baseMessage
+                            }
+                            ApplyResult(true, message, null)
+                        },
+                        onFailure = { ApplyResult(false, it.message ?: "无法应用 GSR", ApplyStage.VERIFY_ENV) },
+                    )
+                }
+            }
+        } finally {
+            val result = ops.finishConfigBackup(backup, restore = !committed)
+            if (!result.success) logOp(if (committed) "清理配置备份" else "恢复原配置", result)
+            if (!committed) rollback = result
+        }
+        val duration = System.currentTimeMillis() - started
+        if (outcome.success) {
+            Log.i("NteGfxConfig", "pkg=${channel.pkg} operation=$operation result=committed")
+            return outcome.copy(durationMs = duration)
         }
 
-        onProgress(ApplyProgress(ApplyStage.DONE, 100, "已完成"))
-        val finalMessage = if (anfNote != null) "配置已生效并锁定；$anfNote" else "配置已生效并锁定"
-        ApplyResult(true, finalMessage, null, duration)
+        Log.w(
+            "NteGfxConfig",
+            "pkg=${channel.pkg} operation=$operation stage=${outcome.failedStage} result=failed restored=${rollback?.success}",
+        )
+        val recovery = if (rollback?.success == true) "已恢复写入前的配置"
+        else "自动恢复未完成，备份保留在 ${backup.backupDir}"
+        onProgress(ApplyProgress(ApplyStage.FAILED, 100, recovery))
+        return outcome.copy(message = "${outcome.message}；$recovery", durationMs = duration)
     }
 
     // ------------------------------------------------------------ 恢复
 
-    suspend fun reset(channel: Channel, ownerUid: Int?): ApplyResult = withContext(Dispatchers.IO) {
+    suspend fun reset(channel: Channel, ownerUid: Int?): ApplyResult = mutateConfig {
         val started = System.currentTimeMillis()
         val root = RootDetector.detect()
         if (!root.granted) {
-            return@withContext ApplyResult(false, "Root 权限已失效，请重新授权", ApplyStage.VERIFY_ENV)
+            return@mutateConfig ApplyResult(false, "Root 权限已失效，请重新授权", ApplyStage.VERIFY_ENV)
         }
         val dir = channel.configDir
         if (!ops.probe(dir).exists) {
-            return@withContext ApplyResult(false, "配置目录不存在，无需恢复", ApplyStage.VERIFY_ENV)
+            return@mutateConfig ApplyResult(false, "配置目录不存在，无需恢复", ApplyStage.VERIFY_ENV)
         }
 
         val uid = ownerUid ?: gameUid(channel)
@@ -418,9 +532,9 @@ class GfxRepository(private val context: Context) {
         // 一键恢复要把 ANF 补丁一并撤掉，否则"恢复"之后游戏还带着被改过的 libUnreal.so。
         var anfNote: String? = null
         if (ops.isProcessRunning(channel.pkg)) {
-            return@withContext ApplyResult(false, "请先完全退出游戏再恢复", ApplyStage.VERIFY_ENV)
+            return@mutateConfig ApplyResult(false, "请先完全退出游戏再恢复", ApplyStage.VERIFY_ENV)
         }
-        runCatching { AnfPatcher.restore(channel.pkg) }.fold(
+        AnfPatcher.restore(channel.pkg).fold(
             onSuccess = { anfNote = "ANF 补丁：$it" },
             onFailure = { anfNote = "ANF 补丁未还原（${it.message}）" },
         )
@@ -437,21 +551,28 @@ class GfxRepository(private val context: Context) {
             }
         }
 
-        val cleared = ops.clearDir(dir)
+        var cleared = ops.clearDir(dir)
         logOp("清空目录", cleared)
-        val remaining = ops.listFiles(dir)
-        val success = cleared.success && remaining.isEmpty()
+        var remaining = ops.listFiles(dir)
+        // 个别 ROM 会把文件锁在 root 或不给 rm 权限：再解锁一次并重试，别让"恢复"悄悄失败
+        if (remaining.isNotEmpty() && uid != null) {
+            remaining.forEach { name -> runCatching { ops.unlock("$dir/$name", uid) } }
+            cleared = ops.clearDir(dir)
+            logOp("清空目录（重试）", cleared)
+            remaining = ops.listFiles(dir)
+        }
+        val success = remaining.isEmpty()
         val duration = System.currentTimeMillis() - started
 
         if (success) {
-            Logx.i(Logx.Module.FILE, "一键恢复完成", "目录已清空", "成功", duration)
+            Logx.i(Logx.Module.FILE, "一键恢复完成", "清空 ${files.size} 项", "成功", duration)
             val msg = buildString {
-                append("配置已清空，请启动游戏以重新生成")
+                append("已清除配置文件（${files.size} 项）。请完全退出并重新启动游戏，游戏会自动生成官方默认配置")
                 if (anfNote != null) append("；").append(anfNote)
             }
             ApplyResult(true, msg, null, duration)
         } else {
-            val detail = if (remaining.isEmpty()) cleared.message else "仍有文件未能删除：${remaining.joinToString(", ")}"
+            val detail = "仍有文件未能删除：${remaining.joinToString(", ")}"
             Logx.e(Logx.Module.FILE, "一键恢复失败", detail, null, duration)
             ApplyResult(false, detail, ApplyStage.FAILED, duration)
         }
@@ -459,59 +580,155 @@ class GfxRepository(private val context: Context) {
 
     // ------------------------------------------------------------ 校验
 
+    /** 回读校验结果：是否通过 + 具体原因（失败时直接展示给用户，不再让人“去查日志”）。 */
+    private data class VerifyOutcome(
+        val valuesMatch: Boolean,
+        val perms: Boolean,
+        val issues: List<String>,
+    ) {
+        val ok: Boolean get() = valuesMatch && perms
+        fun summary(): String = issues.take(4).joinToString("；").ifBlank { "未知原因" }
+    }
+
     private fun verify(
         gamePath: String,
         devicePath: String,
         enginePath: String,
         expected: GfxParams,
-    ): Boolean {
-        val game = GameIniCipher.decodeIfNeeded(ops.readText(gamePath)) ?: return false
-        val device = GameIniCipher.decodeIfNeeded(ops.readText(devicePath)) ?: return false
-        val engine = GameIniCipher.decodeIfNeeded(ops.readText(enginePath)) ?: return false
+        deviceProfile: String?,
+    ): VerifyOutcome {
+        val game = GameIniCipher.decodeIfNeeded(ops.readText(gamePath))
+            ?: return VerifyOutcome(false, false, listOf("GameUserSettings.ini 读取失败"))
+        val device = GameIniCipher.decodeIfNeeded(ops.readText(devicePath))
+            ?: return VerifyOutcome(false, false, listOf("DeviceProfiles.ini 读取失败"))
+        val engine = GameIniCipher.decodeIfNeeded(ops.readText(enginePath))
+            ?: return VerifyOutcome(false, false, listOf("Engine.ini 读取失败"))
+        if (!ConfigClassifier.isPlainText(game)) {
+            return VerifyOutcome(false, false, listOf("GameUserSettings.ini 不是明文"))
+        }
 
-        if (!ConfigClassifier.isPlainText(game)) return false
         val parsed = ConfigCodec.parseParams(game, device, engine)
-        val valuesMatch = parsed.frameRateLimit == expected.frameRateLimit &&
-            ParamSpec.screenPercentage(parsed.renderScale) == ParamSpec.screenPercentage(expected.renderScale) &&
-            abs(parsed.sharpen - expected.sharpen) < 0.01f &&
-            abs(parsed.colorMin - expected.colorMin) < 0.01f &&
-            abs(parsed.colorMid - expected.colorMid) < 0.01f &&
-            abs(parsed.colorMax - expected.colorMax) < 0.01f &&
-            parsed.qualityPreset == expected.qualityPreset &&
-            parsed.antiAliasing == expected.antiAliasing &&
-            // 以下三项此前没纳入比对，写失败也会报"成功"
-            parsed.useVSync == expected.useVSync &&
-            parsed.frameGeneration == expected.frameGeneration &&
-            parsed.anfSr == expected.anfSr &&
-            parsed.anfFrc == expected.anfFrc &&
-            parsed.npcQuality == expected.npcQuality &&
-            // 自定义档位下 10 个分组必须逐一核对
-            (expected.qualityPreset >= 0 ||
-                ScalabilityGroup.entries.all { it.of(parsed) == it.of(expected) })
+        val issues = valueIssues(parsed, expected).toMutableList()
+        if (deviceProfile != null) {
+            val scale = ConfigCodec.readProfileCvar(device, deviceProfile, ConfigSchema.KEY_CONTENT_SCALE)
+            val expectedScale = ConfigCodec.trimFloat(expected.renderScale)
+            if (scale?.toFloatOrNull() != expectedScale.toFloat()) {
+                issues += "机型档案 $deviceProfile 的渲染倍率=${scale ?: "缺失"}，应为 $expectedScale"
+            }
+        }
 
         Logx.i(
             Logx.Module.CONFIG,
             "键值回读",
             "倍率=${parsed.renderScale} 帧率=${parsed.frameRateLimit} " +
                 "档位=${parsed.qualityPreset} NPC=${parsed.npcQuality} " +
-                "ANF=${parsed.anfSr}/${parsed.anfFrc}",
+                "距离=${parsed.distView}/${parsed.distFoliage}/${parsed.distMeshLod}/${parsed.distStreaming}" +
+                " 密度=${parsed.distFoliageDensity} 角色LOD=${parsed.distSkelLodRadius} " +
+                "阴影=${parsed.shadowQuality} 反射=${parsed.reflectionQuality} 光照=${parsed.lightingEffects}",
+            if (issues.isEmpty()) "ok" else issues.joinToString("；"),
         )
 
         val expectedMode = ConfigSchema.LOCK_MODE.toString()
-        val perms = listOf(gamePath, devicePath, enginePath).all { path ->
+        val lockIssues = listOf(gamePath, devicePath, enginePath).mapNotNull { path ->
+            val name = path.substringAfterLast('/')
             val probe = ops.probe(path)
-            probe.exists && probe.mode == expectedMode && probe.owner == "root"
+            when {
+                !probe.exists -> "$name 不存在"
+                probe.owner != "root" -> "$name 属主异常（${probe.owner.ifBlank { "未知" }}）"
+                probe.mode != expectedMode -> "$name 权限=${probe.mode}"
+                else -> null
+            }
         }
-        if (!valuesMatch) Logx.w(Logx.Module.CONFIG, "键值校验不一致", parsed.toString())
-        if (!perms) Logx.w(Logx.Module.CONFIG, "权限校验不通过")
-        return valuesMatch && perms
+        if (issues.isNotEmpty()) Logx.w(Logx.Module.CONFIG, "键值校验不一致", issues.joinToString("；"))
+        if (lockIssues.isNotEmpty()) Logx.w(Logx.Module.CONFIG, "权限校验不通过", lockIssues.joinToString("；"))
+        return VerifyOutcome(issues.isEmpty(), lockIssues.isEmpty(), issues + lockIssues)
+    }
+
+    /** 只比较键值，不涉及文件权限；写文件模式与注入模式共用。 */
+    private fun valueIssues(parsed: GfxParams, expected: GfxParams): List<String> = buildList {
+        if (parsed.frameRateLimit != expected.frameRateLimit) {
+            add("帧率 ${parsed.frameRateLimit} 应为 ${expected.frameRateLimit}")
+        }
+        if (ParamSpec.screenPercentage(parsed.renderScale) != ParamSpec.screenPercentage(expected.renderScale)) {
+            add("渲染精度 ${ParamSpec.screenPercentage(parsed.renderScale)}% 应为 ${ParamSpec.screenPercentage(expected.renderScale)}%")
+        }
+        if (abs(parsed.sharpen - expected.sharpen) >= 0.01f) add("锐化不一致")
+        if (abs(parsed.colorMin - expected.colorMin) >= 0.01f ||
+            abs(parsed.colorMid - expected.colorMid) >= 0.01f ||
+            abs(parsed.colorMax - expected.colorMax) >= 0.01f
+        ) {
+            add("色调不一致")
+        }
+        if (parsed.qualityPreset != expected.qualityPreset) add("画质预设不一致")
+        if (parsed.antiAliasing != expected.antiAliasing) add("抗锯齿不一致")
+        if (parsed.frameGeneration != expected.frameGeneration) add("帧生成不一致")
+        if (parsed.anfSr != expected.anfSr) add("ANF 超分不一致")
+        if (parsed.anfFrc != expected.anfFrc) add("ANF 插帧不一致")
+        if (parsed.npcQuality != expected.npcQuality) add("交通系统不一致")
+        if (parsed.distView != expected.distView) add("视野距离不一致")
+        if (parsed.distFoliage != expected.distFoliage) add("植被距离不一致")
+        if (parsed.distMeshLod != expected.distMeshLod) add("静态网格 LOD 不一致")
+        if (parsed.distStreaming != expected.distStreaming) add("缩放不一致")
+        if (parsed.distFoliageDensity != expected.distFoliageDensity) add("植被密度不一致")
+        if (parsed.distSkelLodRadius != expected.distSkelLodRadius) add("角色 LOD 半径不一致")
+        if (parsed.shadowQuality != expected.shadowQuality) add("阴影质量不一致")
+        if (parsed.reflectionQuality != expected.reflectionQuality) add("反射质量不一致")
+        if (parsed.lightingEffects != expected.lightingEffects) add("综合光照效果不一致")
+        if (expected.qualityPreset < 0) {
+            ScalabilityGroup.entries.forEach { group ->
+                if (group.of(parsed) != group.of(expected)) add("${group.zhLabel()}分组不一致")
+            }
+        }
+    }
+
+    private fun ScalabilityGroup.zhLabel(): String = when (this) {
+        ScalabilityGroup.VIEW_DISTANCE -> "视距"
+        ScalabilityGroup.FOLIAGE -> "植被"
+        ScalabilityGroup.TEXTURE -> "贴图纹理"
+        ScalabilityGroup.SHADING -> "材质"
+        ScalabilityGroup.POST_PROCESS -> "后处理"
+        ScalabilityGroup.REFLECTION -> "反射"
+        ScalabilityGroup.SHADOW -> "阴影"
+        ScalabilityGroup.GI -> "全局光照"
+        ScalabilityGroup.EFFECTS -> "特效"
+        ScalabilityGroup.LANDSCAPE -> "地形"
     }
 
     // ------------------------------------------------------------ ANF 补丁
 
-    /** 只读探测 ANF 补丁状态，不改动任何文件。 */
+    /** 检测到游戏热更、补丁因此失效时置位，由 ViewModel 取走并提示一次。 */
+    @Volatile
+    private var anfInvalidatedByUpdate = false
+
+    fun consumeAnfInvalidated(): Boolean {
+        val value = anfInvalidatedByUpdate
+        anfInvalidatedByUpdate = false
+        return value
+    }
+
+    /**
+     * 只读探测 ANF 补丁状态，不改动任何文件。
+     *
+     * 顺带处理热更：如果库大小和上次记录的差很多，说明游戏更新过了。
+     * 此时必须主动清 `chattr +i` —— 锁着的话热更器替换文件会失败，
+     * 游戏启动就自己退出（EXIT_SELF，没有 tombstone，用户看到的就是"闪退"）。
+     */
     suspend fun anfStatus(channel: Channel): AnfPatcher.Status = withContext(Dispatchers.IO) {
-        AnfPatcher.status(channel.pkg)
+        val st = AnfPatcher.status(channel.pkg)
+        val cached = AnfPatcher.cachedLibSize()
+        if (cached != null && st.size > 0 && cached != st.size) {
+            AnfPatcher.healAfterUpdate(channel.pkg)
+            anfInvalidatedByUpdate = true
+            Logx.i(
+                Logx.Module.FILE,
+                "检测到游戏热更，已清理 ANF 锁定",
+                "$cached -> ${st.size}",
+                channel.pkg,
+            )
+            AnfPatcher.status(channel.pkg)
+        } else {
+            st
+        }
     }
 
     /** 打 ANF 补丁。界面上的独立开关调用它。 */
@@ -522,6 +739,16 @@ class GfxRepository(private val context: Context) {
         }
         if (ops.isProcessRunning(channel.pkg)) {
             return@withContext ApplyResult(false, "请先完全退出游戏", ApplyStage.VERIFY_ENV)
+        }
+        val gamePath = "${channel.configDir}/${ConfigSchema.FILE_GAME_USER}"
+        val rawSettings = ops.readText(gamePath)
+        val settings = GameIniCipher.decodeIfNeeded(rawSettings)
+        if (GameIniCipher.looksEncrypted(rawSettings) && settings == null) {
+            return@withContext ApplyResult(false, "现有游戏配置无法解密", ApplyStage.VERIFY_ENV)
+        }
+        val aaMethod = settings?.let { IniDocument.parse(it).get(ConfigSchema.KEY_AA_METHOD, ConfigSchema.SECTION_GAME_USER) }
+        if (AaMethod.from(aaMethod) == AaMethod.GSR) {
+            return@withContext ApplyResult(false, "ANF 补丁会让 GSR 回退到 TAA，请先应用其它抗锯齿设置", ApplyStage.VERIFY_ENV)
         }
         val r = AnfPatcher.apply(channel.pkg)
         val duration = System.currentTimeMillis() - started
@@ -537,7 +764,20 @@ class GfxRepository(private val context: Context) {
         )
     }
 
-    /** 还原 ANF 补丁（用 /data/local/tmp 下的原始 8 字节备份）。 */
+    /** 游戏检测到 ANF 支持时会把 GSR 切换为 TAA，补丁开启时即使关闭超分和插帧也会触发。 */
+    private suspend fun prepareGsr(channel: Channel, params: GfxParams): Result<Boolean> {
+        if (params.antiAliasing != AaMethod.GSR || AnfPatcher.status(channel.pkg).state != AnfPatcher.State.PATCHED) {
+            return Result.success(false)
+        }
+        if (params.anfSr || params.anfFrc) {
+            return Result.failure(IllegalStateException("GSR 与 ANF 补丁冲突，请先关闭 ANF 超分和插帧再应用"))
+        }
+        val result = restoreAnfPatch(channel)
+        return if (result.success) Result.success(true)
+        else Result.failure(IllegalStateException("无法启用 GSR，${result.message}"))
+    }
+
+    /** 校验并还原 ANF 函数序言，解除游戏库锁定。 */
     suspend fun restoreAnfPatch(channel: Channel): ApplyResult = withContext(Dispatchers.IO) {
         val started = System.currentTimeMillis()
         if (!RootDetector.detect().granted) {
