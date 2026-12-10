@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yunxi.ntegfx.data.AzurFpsOptions
 import com.yunxi.ntegfx.data.AzurRegion
+import com.yunxi.ntegfx.data.AzurResolutionOptions
 import com.yunxi.ntegfx.ui.AppViewModel
 import com.yunxi.ntegfx.ui.LocalStrings
 import com.yunxi.ntegfx.ui.components.NteCard
@@ -151,11 +152,22 @@ fun AzurConfigScreen(vm: AppViewModel) {
             Spacer(Modifier.height(dimens.cardGap))
             Stagger(0) {
                 NteCard {
-                    Text(
-                        strings.azurFpsLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.azurFpsLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        NteSwitch(
+                            checked = vm.azurFpsEnabled,
+                            onCheckedChange = { vm.applyAzurFpsEnabled(it) },
+                            enabled = installed && azur.rootGranted,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         AzurFpsOptions.values.forEach { fps ->
@@ -181,7 +193,6 @@ fun AzurConfigScreen(vm: AppViewModel) {
                         height = 42.dp,
                         onClick = { showCustomFps = true },
                     )
-                    UnityFrameRateHint(vm.azurFps)
                 }
             }
 
@@ -203,6 +214,22 @@ fun AzurConfigScreen(vm: AppViewModel) {
                             onCheckedChange = { vm.setAzurResolutionEnabled(it) },
                             enabled = installed && azur.rootGranted,
                         )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AzurResolutionOptions.values.forEach { height ->
+                            NteChoiceButton(
+                                label = if (height == AzurResolutionOptions.DEVICE) {
+                                    strings.azurResolutionDevice
+                                } else {
+                                    strings.azurResolutionTier(height)
+                                },
+                                selected = vm.azurResolutionHeight == height,
+                                modifier = Modifier.weight(1f),
+                                height = 42.dp,
+                                onClick = { vm.selectAzurResolutionHeight(height) },
+                            )
+                        }
                     }
                 }
             }

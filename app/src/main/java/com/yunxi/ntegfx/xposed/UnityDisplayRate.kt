@@ -17,10 +17,12 @@ import android.view.ViewGroup
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /** Maintains the preferred refresh rate of the foreground Unity window. */
 internal class UnityDisplayRate(
     private val tag: String,
+    private val strictFrameRate: Boolean = false,
 ) : Application.ActivityLifecycleCallbacks, SurfaceHolder.Callback {
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean()
@@ -43,7 +45,8 @@ internal class UnityDisplayRate(
         registeredApp = app
     }
 
-    fun effectiveFps(fps: Int): Int = frameRateForRefresh(fps, activeHz)
+    fun effectiveFps(fps: Int): Int =
+        if (strictFrameRate) fps else frameRateForRefresh(fps, activeHz)
 
     fun bindPlayer(view: View) {
         if (activity != null) return
@@ -84,9 +87,17 @@ internal class UnityDisplayRate(
             else active.windowManager.defaultDisplay
         val current = display?.mode ?: return
         activeHz = current.refreshRate
-        val matched = display.supportedModes
+        val candidates = display.supportedModes
             .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
-            .modeForFrameRate(fps) { it.refreshRate } ?: current
+        val matched = if (strictFrameRate) {
+            // 严格模式：优先找不小于目标帧率的模式，再取最接近的；没有就用最高刷新率模式。
+            candidates.filter { it.refreshRate >= fps - 1f }
+                .minByOrNull { abs(it.refreshRate - fps) }
+                ?: candidates.maxByOrNull { it.refreshRate }
+                ?: current
+        } else {
+            candidates.modeForFrameRate(fps) { it.refreshRate } ?: current
+        }
 
         val window = active.window
         val attrs = window.attributes
@@ -189,8 +200,13 @@ internal class UnityDisplayRate(
     override fun onActivityDestroyed(activity: Activity) = onActivityPaused(activity)
 
     companion object {
-        fun install(module: XposedModule, packageName: String, tag: String): UnityDisplayRate {
-            val rate = UnityDisplayRate(tag)
+        fun install(
+            module: XposedModule,
+            packageName: String,
+            tag: String,
+            strictFrameRate: Boolean = false,
+        ): UnityDisplayRate {
+            val rate = UnityDisplayRate(tag, strictFrameRate)
             runCatching {
                 val onCreate = Instrumentation::class.java.getMethod("callApplicationOnCreate", Application::class.java)
                 rate.startupHook = module.hook(onCreate).intercept { chain ->

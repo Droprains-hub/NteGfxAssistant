@@ -1,6 +1,6 @@
 # 异环画质助手 · NteGfxAssistant
 
-[简体中文](#简体中文) · [English](#english) · [v1.9.3-ZMD 源码发布 / Source release](https://github.com/Droprains-hub/NteGfxAssistant/releases/tag/v1.9.3-ZMD)
+[简体中文](#简体中文) · [English](#english) · [v1.9.8-ZMD 源码发布 / Source release](https://github.com/Droprains-hub/NteGfxAssistant/releases/tag/v1.9.8-ZMD)
 
 ## 简体中文
 
@@ -18,9 +18,9 @@
 
 | 游戏 | 支持功能 |
 | --- | --- |
-| 蓝色星原 | 帧率上限、渲染分辨率增强 |
-| 星布谷地 | 帧率上限、渲染分辨率增强 |
-| 明日方舟：终末地 | 帧率上限 |
+| 蓝色星原 | 帧率上限、渲染分辨率增强与自定义分辨率 |
+| 星布谷地 | 帧率上限，渲染分辨率增强提供 1K、2K、3K 与设备分辨率四档 |
+| 明日方舟：终末地 | 实时设置帧率上限并读取当前帧率 |
 
 ### 构建
 
@@ -56,9 +56,9 @@ A free, open-source graphics tool for rooted Android devices, focused on configu
 
 | Game | Supported features |
 | --- | --- |
-| Azur Promilia | Frame-rate limits and render resolution boost |
-| Petit Planet | Frame-rate limits and render resolution boost |
-| Arknights: Endfield | Frame-rate limits |
+| Azur Promilia | Frame-rate limits, render resolution boost, and custom resolution |
+| Petit Planet | Frame-rate limits and render resolution boost with 1K, 2K, 3K, and device resolution presets |
+| Arknights: Endfield | Live frame-rate limit adjustment and current FPS readout |
 
 ### Build
 

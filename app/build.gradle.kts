@@ -27,9 +27,9 @@ android {
         applicationId = "com.yunxi.ntegfx"
         minSdk = 29
         targetSdk = 36
-        versionCode = 195
-        versionName = "1.9.3-ZMD"
-        resValue("string", "app_version_name", "1.9.3-ZMD")
+        versionCode = 201
+        versionName = "1.9.8-ZMD"
+        resValue("string", "app_version_name", "1.9.8-ZMD")
         buildConfigField("String", "GAME_INI_KEY_HEX", "\"$gameIniKey\"")
         vectorDrawables { useSupportLibrary = true }
     }

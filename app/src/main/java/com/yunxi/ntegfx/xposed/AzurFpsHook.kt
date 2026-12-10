@@ -17,6 +17,7 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * LSPosed 模块入口（libxposed API 102，静态作用域）。
@@ -38,7 +39,9 @@ class AzurFpsHook : XposedModule() {
         if (!param.isFirstPackage) return
         if (!started.compareAndSet(false, true)) return
         val module = runCatching { moduleApplicationInfo }.getOrNull()
-        val displayRate = UnityDisplayRate.install(this, param.packageName, AzurModule.TAG)
+        val displayRate = UnityDisplayRate.install(
+            this, param.packageName, AzurModule.TAG, strictFrameRate = true,
+        )
         Thread(
             { AzurModule.runInGame(param.packageName, module, displayRate) },
             "ntegfx-azur120",
@@ -72,6 +75,9 @@ internal object AzurModule {
     private const val MIN_TARGET_FPS = 30
     private const val MAX_TARGET_FPS = 240
     private const val DEFAULT_TARGET_FPS = 120
+
+    private val RESOLUTION_HEIGHTS = setOf(0, 1080, 1440, 2160)
+    private const val DEFAULT_RESOLUTION_HEIGHT = 1440
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val resolutionPending = AtomicBoolean(false)
@@ -148,23 +154,47 @@ internal object AzurModule {
         while (true) {
             runCatching {
                 val mode = native.readInt(modeAddr)
-                val enabled = readControl(app)
-                val desired = if (enabled) readTargetFps(app) else 60
+                val masterEnabled = readControl(app)
+                val fpsEnabled = masterEnabled && readFpsEnabled(app)
+                val desired = readTargetFps(app)
                 val (curMaxHz, curHz) = displayInfo(app)
-                displayRate.request(desired.takeIf { enabled })
-                val effective = if (enabled) displayRate.effectiveFps(desired) else desired
-                val status = frameRate.update(effective, mode) {
-                    readControl(app) == enabled && (!enabled ||
-                        readTargetFps(app) == desired && displayRate.effectiveFps(desired) == effective)
+                val effective = if (fpsEnabled) {
+                    displayRate.request(desired)
+                    displayRate.effectiveFps(desired)
+                } else {
+                    desired
                 }
-                val error = if (enabled) status else "disabled"
+                val status = if (fpsEnabled) {
+                    frameRate.update(effective, mode) {
+                        readControl(app) && readFpsEnabled(app) &&
+                            readTargetFps(app) == desired &&
+                            displayRate.effectiveFps(desired) == effective
+                    }
+                } else {
+                    null
+                }
+                val error = if (!masterEnabled) "disabled" else status
+                val method = if (fpsEnabled) "setter" else "off"
                 val value = native.readInt(tfrAddr)
                 val cached = native.readInt(cachedAddr)
 
                 // ------------------------------------------------ 渲染分辨率增强
                 val boost = readResolutionBoost(app)
+                val targetHeight = readResolutionHeight(app)
                 val (screenW, screenH) = landscapeDisplaySize(app)
-                val target = if (screenW > 0 && screenH > 0) screenW to screenH else null
+                val target = if (screenW > 0 && screenH > 0) {
+                    if (targetHeight == 0) {
+                        // 0 = 设备原生分辨率，横屏原生物理尺寸。
+                        screenW to screenH
+                    } else {
+                        val width = (screenW.toDouble() * targetHeight / screenH)
+                            .roundToInt()
+                            .let { if (it % 2 == 0) it else it + 1 }
+                        if (width > 0) width to targetHeight else null
+                    }
+                } else {
+                    null
+                }
                 // 签名不匹配时绝不能碰这些地址：偏移可能指向任意代码。
                 val current = if (resolutionSupported) {
                     unpackSize(native.screenCurrent(base))
@@ -186,7 +216,7 @@ internal object AzurModule {
                             now - lastResolutionRequestAt > 3_000L
                         ) {
                             lastResolutionRequestAt = now
-                            requestScreenResolution(native, base, screenW, screenH)
+                            requestScreenResolution(native, base, target.first, target.second)
                         }
                     } else {
                         val original = originalResolution
@@ -208,6 +238,8 @@ internal object AzurModule {
                 val resExtra = buildString {
                     appendLine("effective=$effective")
                     appendLine("res=${if (boost) "on" else "off"}")
+                    appendLine("resheight=$targetHeight")
+                    appendLine("restarget=${target?.first ?: -1}x${target?.second ?: -1}")
                     appendLine("resscreen=${screenW}x${screenH}")
                     appendLine("resreq=${requested?.first ?: -1}x${requested?.second ?: -1}")
                     appendLine("rescur=${current?.first ?: -1}x${current?.second ?: -1}")
@@ -216,7 +248,7 @@ internal object AzurModule {
                 }
 
                 heartbeat(
-                    app, pkg, desired, value, cached, curMaxHz, curHz, libSize, "setter",
+                    app, pkg, desired, value, cached, curMaxHz, curHz, libSize, method,
                     error, mode, resExtra,
                 )
                 if (lastStatus != Triple(desired, effective, error)) {
@@ -280,6 +312,19 @@ internal object AzurModule {
         val value = if (file.isFile) file.readText().trim().toIntOrNull() else null
         if (value != null && value in MIN_TARGET_FPS..MAX_TARGET_FPS) value else DEFAULT_TARGET_FPS
     }.getOrDefault(DEFAULT_TARGET_FPS)
+
+    /** 帧率总开关：files/ntegfx/fps_enabled = 1/0；缺文件按关闭（新版本默认关）。 */
+    private fun readFpsEnabled(app: Application): Boolean = runCatching {
+        val file = File(app.filesDir, "ntegfx/fps_enabled")
+        file.isFile && file.readText().trim() == "1"
+    }.getOrDefault(false)
+
+    /** 目标渲染高度：1080 / 1440 / 2160；缺文件/非法值按 1440。 */
+    private fun readResolutionHeight(app: Application): Int = runCatching {
+        val file = File(app.filesDir, "ntegfx/resolution_height")
+        val value = if (file.isFile) file.readText().trim().toIntOrNull() else null
+        if (value in RESOLUTION_HEIGHTS) value!! else DEFAULT_RESOLUTION_HEIGHT
+    }.getOrDefault(DEFAULT_RESOLUTION_HEIGHT)
 
     /** 渲染分辨率增强开关：files/ntegfx/resolution = 1/0；缺文件按关闭。 */
     private fun readResolutionBoost(app: Application): Boolean = runCatching {

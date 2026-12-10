@@ -10,10 +10,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.yunxi.ntegfx.data.AzurFpsOptions
 import com.yunxi.ntegfx.data.AzurRegion
+import com.yunxi.ntegfx.data.AzurResolutionOptions
 import com.yunxi.ntegfx.data.Channel
 import com.yunxi.ntegfx.data.EndfieldRegion
 import com.yunxi.ntegfx.data.PetitFpsOptions
 import com.yunxi.ntegfx.data.PetitRegion
+import com.yunxi.ntegfx.data.PetitResolutionOptions
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -42,14 +44,22 @@ data class AppSettings(
     val endfieldRegion: EndfieldRegion = EndfieldRegion.OFFICIAL,
     val azurRegion: AzurRegion = AzurRegion.OFFICIAL,
     val azurFps: Int = AzurFpsOptions.DEFAULT,
+    /** 蓝色星原帧率总开关；关闭时模块完全不碰帧率。 */
+    val azurFpsEnabled: Boolean = false,
     /** 蓝色星原渲染分辨率增强开关。 */
     val azurResolutionBoost: Boolean = false,
+    /** 蓝色星原目标渲染高度：1080 / 1440 / 2160。 */
+    val azurResolutionHeight: Int = AzurResolutionOptions.DEFAULT,
     val petitRegion: PetitRegion = PetitRegion.OFFICIAL,
     val petitFps: Int = PetitFpsOptions.DEFAULT,
+    /** 星布谷地帧率总开关；关闭时不写帧率，模块恢复原帧率。 */
+    val petitFpsEnabled: Boolean = false,
     /** 选了 60 帧但游戏当时在运行：下次启动/游戏退出后补写 PlayerPrefs。 */
     val petitPending60: Boolean = false,
     /** 星布谷地渲染分辨率增强开关。 */
     val petitResolutionBoost: Boolean = false,
+    /** 星布谷地渲染目标高度：1080 / 1440 / 2160 / 0=设备原生。 */
+    val petitResolutionHeight: Int = PetitResolutionOptions.DEFAULT,
     val apiBaseUrl: String = DEFAULT_API_BASE_URL,
 )
 
@@ -71,11 +81,15 @@ class AppPrefs(private val context: Context) {
         val ENDFIELD_REGION = stringPreferencesKey("endfield_region")
         val AZUR_REGION = stringPreferencesKey("azur_region")
         val AZUR_FPS = stringPreferencesKey("azur_fps")
+        val AZUR_FPS_ENABLED = booleanPreferencesKey("azur_fps_enabled")
         val AZUR_RESOLUTION_BOOST = booleanPreferencesKey("azur_resolution_boost")
+        val AZUR_RESOLUTION_HEIGHT = stringPreferencesKey("azur_resolution_height")
         val PETIT_REGION = stringPreferencesKey("petit_region")
         val PETIT_FPS = stringPreferencesKey("petit_fps")
+        val PETIT_FPS_ENABLED = booleanPreferencesKey("petit_fps_enabled")
         val PETIT_PENDING60 = booleanPreferencesKey("petit_pending60")
         val PETIT_RESOLUTION_BOOST = booleanPreferencesKey("petit_resolution_boost")
+        val PETIT_RESOLUTION_HEIGHT = stringPreferencesKey("petit_resolution_height")
         val API = stringPreferencesKey("api_base_url")
         val DEVICE_UID = stringPreferencesKey("device_uid")
         val SEEN_ANNOUNCEMENT = stringPreferencesKey("seen_announcement_id")
@@ -97,13 +111,19 @@ class AppPrefs(private val context: Context) {
                 .getOrDefault(AzurRegion.OFFICIAL),
             azurFps = prefs[Keys.AZUR_FPS]?.toIntOrNull()
                 .takeIf { AzurFpsOptions.isValid(it) } ?: AzurFpsOptions.DEFAULT,
+            azurFpsEnabled = prefs[Keys.AZUR_FPS_ENABLED] ?: false,
             azurResolutionBoost = prefs[Keys.AZUR_RESOLUTION_BOOST] ?: false,
+            azurResolutionHeight = prefs[Keys.AZUR_RESOLUTION_HEIGHT]?.toIntOrNull()
+                .takeIf { AzurResolutionOptions.isValid(it) } ?: AzurResolutionOptions.DEFAULT,
             petitRegion = runCatching { PetitRegion.valueOf(prefs[Keys.PETIT_REGION] ?: "") }
                 .getOrDefault(PetitRegion.OFFICIAL),
             petitFps = prefs[Keys.PETIT_FPS]?.toIntOrNull()
                 .takeIf { PetitFpsOptions.isValid(it) } ?: PetitFpsOptions.DEFAULT,
+            petitFpsEnabled = prefs[Keys.PETIT_FPS_ENABLED] ?: false,
             petitPending60 = prefs[Keys.PETIT_PENDING60] ?: false,
             petitResolutionBoost = prefs[Keys.PETIT_RESOLUTION_BOOST] ?: false,
+            petitResolutionHeight = prefs[Keys.PETIT_RESOLUTION_HEIGHT]?.toIntOrNull()
+                .takeIf { PetitResolutionOptions.isValid(it) } ?: PetitResolutionOptions.DEFAULT,
             apiBaseUrl = prefs[Keys.API]?.takeIf { it.isNotBlank() } ?: DEFAULT_API_BASE_URL,
         )
     }
@@ -137,17 +157,28 @@ class AppPrefs(private val context: Context) {
 
     suspend fun setAzurFps(fps: Int) = edit { it[Keys.AZUR_FPS] = fps.toString() }
 
+    suspend fun setAzurFpsEnabled(enabled: Boolean) = edit { it[Keys.AZUR_FPS_ENABLED] = enabled }
+
     suspend fun setAzurResolutionBoost(enabled: Boolean) =
         edit { it[Keys.AZUR_RESOLUTION_BOOST] = enabled }
+
+    suspend fun setAzurResolutionHeight(height: Int) =
+        edit { it[Keys.AZUR_RESOLUTION_HEIGHT] = height.toString() }
 
     suspend fun setPetitRegion(region: PetitRegion) = edit { it[Keys.PETIT_REGION] = region.name }
 
     suspend fun setPetitFps(fps: Int) = edit { it[Keys.PETIT_FPS] = fps.toString() }
 
+    suspend fun setPetitFpsEnabled(enabled: Boolean) =
+        edit { it[Keys.PETIT_FPS_ENABLED] = enabled }
+
     suspend fun setPetitPending60(pending: Boolean) = edit { it[Keys.PETIT_PENDING60] = pending }
 
     suspend fun setPetitResolutionBoost(enabled: Boolean) =
         edit { it[Keys.PETIT_RESOLUTION_BOOST] = enabled }
+
+    suspend fun setPetitResolutionHeight(height: Int) =
+        edit { it[Keys.PETIT_RESOLUTION_HEIGHT] = height.toString() }
 
     suspend fun setApiBaseUrl(url: String) = edit { it[Keys.API] = url }
 

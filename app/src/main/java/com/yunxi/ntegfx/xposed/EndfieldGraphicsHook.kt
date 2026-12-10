@@ -13,6 +13,8 @@ import com.yunxi.ntegfx.data.EndfieldRegion
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /** The synthetic render wrapper runs on Unity's player thread. */
@@ -49,8 +51,14 @@ class EndfieldGraphicsHook : XposedModule() {
                     }
                     runCatching {
                         val settings = prefs ?: getRemotePreferences(region.preferencesGroup).also { prefs = it }
-                        val fps = EndfieldGraphics.readFps(settings.all[EndfieldGraphics.FPS] as? Int)
-                        session.update(player, fps)
+                        val values = settings.all
+                        val fps = EndfieldGraphics.readFps(values[EndfieldGraphics.FPS] as? Int)
+                        session.update(
+                            player,
+                            fps,
+                            values[EndfieldGraphics.LIVE_FPS] == true,
+                            values[EndfieldGraphics.LIVE_APPEARANCE] as? String,
+                        )
                     }.onFailure { Log.w(TAG, "Frame rate update failed", it) }
                 }
                 result
@@ -117,6 +125,14 @@ private class EndfieldGraphicsSession(
     private val native: EndfieldNative,
     private val displayRate: UnityDisplayRate,
 ) {
+    private val liveTarget = AtomicReference<Int?>(null)
+    private val liveChanged = AtomicBoolean()
+    private val overlay = EndfieldFpsOverlay { fps ->
+        liveTarget.set(fps)
+        liveChanged.set(true)
+        Log.i(TAG, "pkg=$pkg live frame rate submitted=$fps")
+    }
+    private var savedTarget: Int? = null
     private var nextUpdate = 0L
     private var originalFps: Int? = null
     private var observedFps: Triple<Int, Int, Int>? = null
@@ -151,12 +167,20 @@ private class EndfieldGraphicsSession(
                 renderCount = 0
             }
         }
-        if (now < nextUpdate) return false
+        if (!liveChanged.getAndSet(false) && now < nextUpdate) return false
         nextUpdate = now + 1_000
         return true
     }
 
-    fun update(player: View, fps: Int) {
+    fun update(player: View, savedFps: Int, liveEnabled: Boolean, appearance: String?) {
+        if (!liveEnabled || savedTarget != savedFps) liveTarget.set(null)
+        savedTarget = savedFps
+        val fps = liveTarget.get() ?: savedFps
+        applyFrameRate(player, fps)
+        overlay.show(player, fps.takeIf { liveEnabled }, appearance)
+    }
+
+    private fun applyFrameRate(player: View, fps: Int) {
         if (fps == 0 && originalFps == null) {
             observedFps = null
             return
@@ -177,19 +201,17 @@ private class EndfieldGraphicsSession(
         if (fps > 0) displayRate.bindPlayer(player)
         displayRate.request(fps.takeIf { it > 0 })
         val targetFps = if (fps > 0) displayRate.effectiveFps(fps) else originalFps
-        if (targetFps != null) {
-            val engineReadback = if (targetFps != gameFps) {
-                native.setTargetFps(nativeBase, targetFps)
-                native.targetFps(nativeBase)
-            } else gameFps
-            val sample = Triple(fps, targetFps, engineReadback)
-            if (sample != observedFps) {
-                Log.i(TAG, "Target frame rate requested=$fps effective=$targetFps engineReadback=$engineReadback")
-            }
-            observedFps = sample
+        if (targetFps == null) return
+        val engineReadback = if (targetFps != gameFps) {
+            native.setTargetFps(nativeBase, targetFps)
+            native.targetFps(nativeBase)
+        } else gameFps
+        val sample = Triple(fps, targetFps, engineReadback)
+        if (sample != observedFps) {
+            Log.i(TAG, "Target frame rate requested=$fps effective=$targetFps engineReadback=$engineReadback")
         }
-        if (fps == 0) originalFps = null
-
+        observedFps = sample
+        if (fps == 0 && engineReadback == targetFps) originalFps = null
     }
 
     private companion object {

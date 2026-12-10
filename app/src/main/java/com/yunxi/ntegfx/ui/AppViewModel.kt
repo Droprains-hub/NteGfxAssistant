@@ -36,6 +36,7 @@ import com.yunxi.ntegfx.data.ApplyProgress
 import com.yunxi.ntegfx.data.ApplyStage
 import com.yunxi.ntegfx.data.AzurFpsOptions
 import com.yunxi.ntegfx.data.AzurRegion
+import com.yunxi.ntegfx.data.AzurResolutionOptions
 import com.yunxi.ntegfx.data.Channel
 import com.yunxi.ntegfx.data.ChannelKind
 import com.yunxi.ntegfx.data.EndfieldRegion
@@ -43,6 +44,7 @@ import com.yunxi.ntegfx.data.ConfigSnapshot
 import com.yunxi.ntegfx.data.GfxParams
 import com.yunxi.ntegfx.data.PetitFpsOptions
 import com.yunxi.ntegfx.data.PetitRegion
+import com.yunxi.ntegfx.data.PetitResolutionOptions
 import com.yunxi.ntegfx.domain.GfxRepository
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -99,12 +101,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { runCatching { prefs.setPetitPending60(pending) } }
     }
 
-    /** 记录最近一次成功同步的 (包名, 帧率)，避免每 5 秒重复写控制文件。 */
-    private var lastControlSync: Pair<String, Int>? = null
-    /** 记录最近一次成功同步的 (包名, 分辨率增强开关)。 */
-    private var lastResolutionSync: Pair<String, Boolean>? = null
-    /** 记录最近一次成功同步的 (包名, 蓝色星原分辨率增强开关)。 */
-    private var lastAzurResolutionSync: Pair<String, Boolean>? = null
+    /** 记录最近一次成功同步的 (包名, 帧率, 帧率总开关)。 */
+    private var lastControlSync: Triple<String, Int, Boolean>? = null
+    /** 记录最近一次成功同步的 (包名, 分辨率总开关, 目标高度)。 */
+    private var lastResolutionSync: Triple<String, Boolean, Int>? = null
+    /** 记录最近一次成功同步的 (包名, 蓝色星原分辨率增强开关, 目标高度)。 */
+    private var lastAzurResolutionSync: Triple<String, Boolean, Int>? = null
+    /** 记录最近一次成功同步的 (包名, 帧率, 帧率总开关)。 */
+    private var lastAzurFpsSync: Triple<String, Int, Boolean>? = null
 
     /** 防止 5 秒轮询在上一次还没跑完时叠加，导致界面一直停在「正在检测」。 */
     @Volatile
@@ -131,8 +135,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var azurFps by mutableStateOf(AzurFpsOptions.DEFAULT)
         private set
 
+    /** 帧率总开关：关闭时模块完全不碰帧率。 */
+    var azurFpsEnabled by mutableStateOf(false)
+        private set
+
     /** 蓝色星原渲染分辨率增强开关。 */
     var azurResolutionBoost by mutableStateOf(false)
+        private set
+
+    /** 渲染分辨率目标高度：1080 / 1440 / 2160。 */
+    var azurResolutionHeight by mutableStateOf(AzurResolutionOptions.DEFAULT)
         private set
 
     /** 星布谷地区服：官服 / B服 / 国际服。 */
@@ -143,8 +155,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var petitFps by mutableStateOf(PetitFpsOptions.DEFAULT)
         private set
 
-    /** 渲染分辨率增强开关。 */
+    /** 星布谷地帧率总开关；关闭时模块恢复原帧率。 */
+    var petitFpsEnabled by mutableStateOf(false)
+        private set
+
+    /** 渲染分辨率增强开关（总闸门）。 */
     var petitResolutionBoost by mutableStateOf(false)
+        private set
+
+    /** 渲染分辨率目标高度：1080 / 1440 / 2160 / 0=设备原生。 */
+    var petitResolutionHeight by mutableStateOf(PetitResolutionOptions.DEFAULT)
         private set
 
     var endfieldRegion by mutableStateOf(EndfieldRegion.OFFICIAL)
@@ -239,6 +259,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        // 帧率总开关关闭时直接启动，不写帧率控制文件，也不碰 PlayerPrefs。
+        if (kind == ChannelKind.UNITY_PREFS && !petitFpsEnabled) {
+            runCatching { app.startActivity(intent) }
+                .onFailure { message = "启动游戏失败：${it.message}" }
+            return
+        }
+
         if (!root.granted) {
             message = "帧率设置尚未下发，请先给画质助手 Root 授权"
             return
@@ -269,7 +296,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         runCatching {
             when (kind) {
                 ChannelKind.UNITY_FPS -> LspControl.syncAzur(pkg, fps, true)
-                ChannelKind.UNITY_PREFS -> LspControl.syncSerialized(pkg, fps)
+                ChannelKind.UNITY_PREFS -> LspControl.syncPetitFps(pkg, fps, petitFpsEnabled)
                 else -> false
             }
         }.getOrDefault(false)
@@ -297,10 +324,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             endfieldRegion = settings.endfieldRegion
             region = settings.azurRegion
             azurFps = settings.azurFps
+            azurFpsEnabled = settings.azurFpsEnabled
             azurResolutionBoost = settings.azurResolutionBoost
+            azurResolutionHeight = settings.azurResolutionHeight
             petitRegion = settings.petitRegion
             petitFps = settings.petitFps
+            petitFpsEnabled = settings.petitFpsEnabled
             petitResolutionBoost = settings.petitResolutionBoost
+            petitResolutionHeight = settings.petitResolutionHeight
             pendingPrefs60 = settings.petitPending60
             // 旧版本可能把 selectedChannel 存成了异环渠道；如果那个异环包没装，而蓝色星原/
             // 星布谷地装了，自动切到装了的那个，避免升级后停在异环页面看不到对应功能。
@@ -446,29 +477,70 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         region = target
         channel = Channel.AZUR
         viewModelScope.launch {
+            prefs.setChannel(Channel.AZUR)
             prefs.setAzurRegion(target)
             if (root.granted) {
-                runCatching { LspControl.writeTargetFps(target.pkg, azurFps) }
+                runCatching { LspControl.syncAzurFps(target.pkg, azurFps, azurFpsEnabled) }
+                runCatching {
+                    LspControl.syncResolutionSerialized(
+                        target.pkg, azurResolutionBoost, azurResolutionHeight,
+                    )
+                }
             }
         }
         azur = AzurUiState()
         refresh()
     }
 
-    /** 切换目标帧率：90 / 120 / 144 / 165。重复点当前项也会重写控制文件。 */
+    /** 切换目标帧率：90 / 120 / 144 / 165。总开关关闭时只记录，不下发。 */
     fun selectAzurFps(fps: Int) {
         if (!AzurFpsOptions.isValid(fps)) return
         val changed = azurFps != fps
         azurFps = fps
         val pkg = currentPkg
-        if (root.granted && repo.isInstalled(channel, pkg)) {
-            publishSelectedUnityFps(ChannelKind.UNITY_FPS, pkg, fps)
-        } else if (!root.granted) {
+        if (!root.granted) {
             message = "帧率已记录，Root 授权后才能下发"
+        } else if (repo.isInstalled(channel, pkg)) {
+            if (!azurFpsEnabled) {
+                message = "帧率已记录，打开帧率开关后生效"
+            }
+            AppScope.launch {
+                val ok = runCatching {
+                    LspControl.syncAzurFps(pkg, fps, azurFpsEnabled)
+                }.getOrDefault(false)
+                if (ok) lastAzurFpsSync = Triple(pkg, fps, azurFpsEnabled)
+            }
         }
         viewModelScope.launch {
             prefs.setAzurFps(fps)
             if (changed || azur.lspEnabled) refreshAzur()
+        }
+    }
+
+    /** 帧率总开关：关掉后模块完全停止写帧率，保持当前运行值。 */
+    fun applyAzurFpsEnabled(enabled: Boolean) {
+        if (channel.kind != ChannelKind.UNITY_FPS || azurFpsEnabled == enabled) return
+        azurFpsEnabled = enabled
+        viewModelScope.launch { prefs.setAzurFpsEnabled(enabled) }
+        val pkg = currentPkg
+        if (!root.granted) {
+            message = "已记录开关，Root 授权后才能下发"
+            return
+        }
+        if (!repo.isInstalled(channel, pkg)) return
+        AppScope.launch {
+            val ok = runCatching {
+                LspControl.syncAzurFps(pkg, azurFps, enabled)
+            }.getOrDefault(false)
+            if (ok) {
+                lastAzurFpsSync = Triple(pkg, azurFps, enabled)
+            } else {
+                withContext(Dispatchers.Main.immediate) {
+                    if (channel.kind == ChannelKind.UNITY_FPS && currentPkg == pkg) {
+                        message = "写入帧率开关失败，请确认 Root 权限"
+                    }
+                }
+            }
         }
     }
 
@@ -506,18 +578,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val synced = runCatching { LspControl.syncAzur(pkg, azurFps, true) }.getOrDefault(false)
                 if (synced) control = true
             }
-            // 模块已经在跑但目标帧率不是 App 里选的值（例如文件被清过），补写一次。
+            // 帧率总开关 / 目标帧率与 App 选择对齐；App 被提前杀掉时这里会自愈。
             if (channel.kind != ChannelKind.UNITY_FPS || currentPkg != pkg) return@launch
-            if (installed && root.granted && control != false && lsp != null && lsp.target != azurFps) {
-                runCatching { LspControl.writeTargetFps(pkg, azurFps) }
+            if (installed && root.granted && control != false &&
+                lastAzurFpsSync != Triple(pkg, azurFps, azurFpsEnabled)
+            ) {
+                val synced = runCatching {
+                    LspControl.syncAzurFps(pkg, azurFps, azurFpsEnabled)
+                }.getOrDefault(false)
+                if (synced) lastAzurFpsSync = Triple(pkg, azurFps, azurFpsEnabled)
             }
             // 分辨率开关与当前选择对齐；App 被提前杀掉时这里会自愈。
             if (channel.kind != ChannelKind.UNITY_FPS || currentPkg != pkg) return@launch
-            if (installed && root.granted && lastAzurResolutionSync != (pkg to azurResolutionBoost)) {
+            if (installed && root.granted &&
+                lastAzurResolutionSync != Triple(pkg, azurResolutionBoost, azurResolutionHeight)
+            ) {
                 val synced = runCatching {
-                    LspControl.syncResolutionSerialized(pkg, azurResolutionBoost)
+                    LspControl.syncResolutionSerialized(
+                        pkg, azurResolutionBoost, azurResolutionHeight,
+                    )
                 }.getOrDefault(false)
-                if (synced) lastAzurResolutionSync = pkg to azurResolutionBoost
+                if (synced) {
+                    lastAzurResolutionSync = Triple(pkg, azurResolutionBoost, azurResolutionHeight)
+                }
             }
             if (channel.kind != ChannelKind.UNITY_FPS || currentPkg != pkg) return@launch
             azur = AzurUiState(
@@ -573,7 +656,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         petitRegion = target
         channel = Channel.PETIT
         lastControlSync = null
-        viewModelScope.launch { prefs.setPetitRegion(target) }
+        lastResolutionSync = null
+        viewModelScope.launch {
+            prefs.setChannel(Channel.PETIT)
+            prefs.setPetitRegion(target)
+        }
         petit = PetitUiState()
         refresh()
     }
@@ -581,23 +668,30 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * 选择帧率并同步到 LSPosed；60 帧额外写入 PlayerPrefs。
      *
-     * 60 帧不弹任何提示；游戏在运行时只记下待写，等下一轮 refresh 发现游戏退出后补写。
+     * 总开关关闭时只记录选择，不写 PlayerPrefs，也不改注入控制文件。
      */
     fun selectPetitFps(fps: Int) {
         if (!PetitFpsOptions.isValid(fps)) return
         val pkg = currentPkg
         if (!repo.isInstalled(channel, pkg)) return
         petitFps = fps
+        viewModelScope.launch { prefs.setPetitFps(fps) }
+
+        if (!petitFpsEnabled) {
+            setPending60(false)
+            refreshPetit()
+            return
+        }
+
         lastControlSync = null
         // 关键写操作放到应用级作用域：用户点完立刻退出 App，也不会被 ViewModel 取消。
-        // syncSerialized 单线程串行，快速连点也保证最后一次选择覆盖前面的。
+        // syncPetitFps 单线程串行，快速连点也保证最后一次选择覆盖前面的。
         if (root.granted) {
             publishSelectedUnityFps(ChannelKind.UNITY_PREFS, pkg, fps)
         } else {
             message = "帧率已记录，Root 授权后才能下发"
         }
         viewModelScope.launch {
-            prefs.setPetitFps(fps)
             if (fps == 60) {
                 if (root.granted && petit.installed && !petit.gameRunning) {
                     val ok = withContext(Dispatchers.IO) {
@@ -618,7 +712,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** 渲染分辨率增强开关：写控制文件，模块下一轮读取后强制设备原生分辨率。 */
+    /** 帧率总开关：打开才应用所选帧率；关闭时模块恢复启动时的原帧率。 */
+    fun updatePetitFpsEnabled(enabled: Boolean) {
+        if (petitFpsEnabled == enabled) return
+        petitFpsEnabled = enabled
+        lastControlSync = null
+        val pkg = currentPkg
+        viewModelScope.launch { prefs.setPetitFpsEnabled(enabled) }
+        if (!repo.isInstalled(channel, pkg)) return
+        if (!root.granted) {
+            message = "帧率开关已记录，Root 授权后才能下发"
+            return
+        }
+        val fps = petitFps
+        AppScope.launch {
+            runCatching { LspControl.syncPetitFps(pkg, fps, enabled) }
+            if (enabled) {
+                if (fps == 60) {
+                    val running = runCatching { petitPrefs.isGameRunning(pkg) }.getOrDefault(false)
+                    if (running) {
+                        setPending60(true)
+                    } else {
+                        val ok = runCatching { petitPrefs.write(pkg, 60) }.getOrNull()?.success == true
+                        setPending60(!ok)
+                    }
+                } else {
+                    setPending60(false)
+                    if (!runCatching { petitPrefs.isGameRunning(pkg) }.getOrDefault(false)) {
+                        runCatching { petitPrefs.restore(pkg) }
+                    }
+                }
+            } else {
+                setPending60(false)
+                if (!runCatching { petitPrefs.isGameRunning(pkg) }.getOrDefault(false)) {
+                    runCatching { petitPrefs.restore(pkg) }
+                }
+            }
+        }
+        refreshPetit()
+    }
+
+    /** 渲染分辨率增强总闸门：关闭时模块恢复原分辨率。 */
     fun setResolutionBoost(enabled: Boolean) {
         if (petitResolutionBoost == enabled) return
         petitResolutionBoost = enabled
@@ -627,7 +761,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setPetitResolutionBoost(enabled) }
         if (!repo.isInstalled(channel, pkg)) return
         AppScope.launch {
-            runCatching { LspControl.syncResolutionSerialized(pkg, enabled) }
+            runCatching {
+                LspControl.syncPetitResolution(pkg, enabled, petitResolutionHeight)
+            }
+        }
+    }
+
+    /** 选择分辨率档位：1K=1080p / 2K=1440p / 3K=2160p；总闸门关闭时只记录。 */
+    fun selectPetitResolutionHeight(height: Int) {
+        if (petitResolutionHeight == height) return
+        if (!PetitResolutionOptions.isValid(height)) return
+        petitResolutionHeight = height
+        lastResolutionSync = null
+        val pkg = currentPkg
+        viewModelScope.launch { prefs.setPetitResolutionHeight(height) }
+        if (!repo.isInstalled(channel, pkg) || !petitResolutionBoost) return
+        AppScope.launch {
+            runCatching { LspControl.syncPetitResolution(pkg, true, height) }
         }
     }
 
@@ -641,8 +791,32 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (!repo.isInstalled(channel, pkg)) return
         AppScope.launch {
             // 注入开关已移除；改分辨率时顺便确保模块处于启用状态。
-            runCatching { LspControl.syncAzur(pkg, azurFps, true) }
-            runCatching { LspControl.syncResolutionSerialized(pkg, enabled) }
+            runCatching { LspControl.syncAzurFps(pkg, azurFps, azurFpsEnabled) }
+            val ok = runCatching {
+                LspControl.syncResolutionSerialized(pkg, enabled, azurResolutionHeight)
+            }.getOrDefault(false)
+            if (ok) {
+                lastAzurResolutionSync = Triple(pkg, enabled, azurResolutionHeight)
+            }
+        }
+    }
+
+    /** 切换渲染分辨率档位：1K=1080p / 2K=1440p / 3K=2160p。 */
+    fun selectAzurResolutionHeight(height: Int) {
+        if (channel.kind != ChannelKind.UNITY_FPS || azurResolutionHeight == height) return
+        if (!AzurResolutionOptions.isValid(height)) return
+        azurResolutionHeight = height
+        lastAzurResolutionSync = null
+        val pkg = currentPkg
+        viewModelScope.launch { prefs.setAzurResolutionHeight(height) }
+        if (!repo.isInstalled(channel, pkg)) return
+        AppScope.launch {
+            val ok = runCatching {
+                LspControl.syncResolutionSerialized(pkg, azurResolutionBoost, height)
+            }.getOrDefault(false)
+            if (ok) {
+                lastAzurResolutionSync = Triple(pkg, azurResolutionBoost, height)
+            }
         }
     }
 
@@ -679,8 +853,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     null
                 }
-                // 之前选了 60 但游戏在运行：退出后静默补写。
-                if (pendingPrefs60 && rootOk && installed && !running && petitFps == 60) {
+                // 之前选了 60 但游戏在运行：退出后静默补写；总开关关闭时不补写。
+                if (pendingPrefs60 && petitFpsEnabled && rootOk && installed && !running && petitFps == 60) {
                     val result = withContext(Dispatchers.IO) {
                         runCatching { petitPrefs.write(pkg, 60) }.getOrNull()
                     }
@@ -691,8 +865,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                // 选了非 60 帧：只要还留着 60 帧的备份，就自动把 PlayerPrefs 还原。
-                if (petitFps != 60 && prefsState?.backupExists == true && !running) {
+                // 非 60 帧，或总开关关闭：只要还留着 60 帧备份，就还原 PlayerPrefs。
+                if ((petitFps != 60 || !petitFpsEnabled) &&
+                    prefsState?.backupExists == true && !running
+                ) {
                     val result = withContext(Dispatchers.IO) {
                         runCatching { petitPrefs.restore(pkg) }.getOrNull()
                     }
@@ -711,23 +887,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     null
                 }
 
-                // 心跳能发现游戏清理控制文件、或之前未能读入所选帧率。
+                // 心跳能发现游戏清理控制文件、或之前未能读入所选帧率/总开关。
                 val fps = petitFps
-                val controlOutOfSync = lsp?.injected == true &&
-                    (lsp.error == "disabled" || lsp.method == "setter" && lsp.target != fps)
-                if (installed && rootOk && (lastControlSync != (pkg to fps) || controlOutOfSync)) {
+                val fpsEnabled = petitFpsEnabled
+                val controlOutOfSync = lsp?.injected == true && (
+                    if (fpsEnabled) {
+                        lsp.error == "disabled" || (lsp.method == "setter" && lsp.target != fps)
+                    } else {
+                        lsp.error != "disabled"
+                    }
+                )
+                val controlKey = Triple(pkg, fps, fpsEnabled)
+                if (installed && rootOk && (lastControlSync != controlKey || controlOutOfSync)) {
                     val synced = runCatching {
-                        LspControl.syncSerialized(pkg, fps)
+                        LspControl.syncPetitFps(pkg, fps, fpsEnabled)
                     }.getOrDefault(false)
-                    if (synced && petitFps == fps && currentPkg == pkg) lastControlSync = pkg to fps
+                    if (synced && petitFps == fps && petitFpsEnabled == fpsEnabled &&
+                        currentPkg == pkg
+                    ) lastControlSync = controlKey
                 }
 
-                // 分辨率增强开关与当前选择对齐；App 被提前杀掉时这里会自愈。
-                if (installed && rootOk && lastResolutionSync != (pkg to petitResolutionBoost)) {
+                // 分辨率总闸门/档位与当前选择对齐；App 被提前杀掉时这里会自愈。
+                val resolutionKey = Triple(pkg, petitResolutionBoost, petitResolutionHeight)
+                if (installed && rootOk && lastResolutionSync != resolutionKey) {
                     val synced = runCatching {
-                        LspControl.syncResolutionSerialized(pkg, petitResolutionBoost)
+                        LspControl.syncPetitResolution(
+                            pkg, petitResolutionBoost, petitResolutionHeight,
+                        )
                     }.getOrDefault(false)
-                    if (synced) lastResolutionSync = pkg to petitResolutionBoost
+                    if (synced) lastResolutionSync = resolutionKey
                 }
 
                 val lspActive = if (rootOk) {
@@ -1009,7 +1197,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 appendLine("区服名称: ${region.labelZh}")
                 appendLine("游戏版本: ${azur.version ?: "-"}")
                 appendLine("目标帧率: $azurFps")
+                appendLine("帧率开关: $azurFpsEnabled")
                 appendLine("渲染分辨率增强: $azurResolutionBoost")
+                appendLine("渲染目标高度: ${azurResolutionHeight}p")
                 appendLine("助手内注入开关: ${azur.lspEnabled}")
             }
             ChannelKind.UNITY_PREFS -> {

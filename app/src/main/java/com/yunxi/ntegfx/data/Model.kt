@@ -98,6 +98,21 @@ object AzurFpsOptions {
 }
 
 /**
+ * 蓝色星原渲染分辨率档位。
+ *
+ * 只存目标高度（1080/1440/2160），宽度由设备屏幕比例换算，
+ * 这样平板 16:10、手机 20:9 都不会被拉成 16:9。
+ */
+object AzurResolutionOptions {
+    /** 0 = 设备原生屏幕分辨率（2880×1800 这类），不是某个固定高度。 */
+    const val DEVICE = 0
+    const val DEFAULT = 1440
+    val values = listOf(1080, 1440, 2160, DEVICE)
+
+    fun isValid(value: Int?): Boolean = value != null && value in values
+}
+
+/**
  * 星布谷地的三个区服包名。
  *
  * 官服包名来自安装包（`com.miHoYo.Planet`），国际服来自 Google Play
@@ -133,6 +148,34 @@ object PetitFpsOptions {
     fun isPreset(fps: Int?): Boolean = fps != null && fps in presets
 
     fun isValid(fps: Int?): Boolean = fps != null && fps in MIN..MAX
+}
+
+/**
+ * 星布谷地渲染分辨率档位。
+ *
+ * 只存目标高度（1080/1440/2160），宽度由模块按设备当前屏幕比例换算；
+ * 0 = 设备原生分辨率。
+ */
+object PetitResolutionOptions {
+    const val DEVICE = 0
+    const val DEFAULT = 1440
+    val values = listOf(1080, 1440, 2160, DEVICE)
+
+    fun isValid(value: Int?): Boolean = value != null && value in values
+
+    fun labelZh(value: Int): String = when (value) {
+        1080 -> "1K"
+        1440 -> "2K"
+        2160 -> "3K"
+        else -> "设备"
+    }
+
+    fun labelEn(value: Int): String = when (value) {
+        1080 -> "1K"
+        1440 -> "2K"
+        2160 -> "3K"
+        else -> "Device"
+    }
 }
 
 /** 规格 3.4：由文件内容判定的三态，外加"目录不存在"。 */

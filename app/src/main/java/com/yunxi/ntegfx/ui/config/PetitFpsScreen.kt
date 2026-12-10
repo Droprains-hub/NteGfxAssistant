@@ -1,6 +1,8 @@
 package com.yunxi.ntegfx.ui.config
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +26,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yunxi.ntegfx.data.PetitFpsOptions
 import com.yunxi.ntegfx.data.PetitRegion
+import com.yunxi.ntegfx.data.PetitResolutionOptions
 import com.yunxi.ntegfx.ui.AppViewModel
 import com.yunxi.ntegfx.ui.LocalStrings
 import com.yunxi.ntegfx.ui.components.NteCard
@@ -154,11 +156,18 @@ fun PetitConfigScreen(vm: AppViewModel) {
             Spacer(Modifier.height(dimens.cardGap))
             Stagger(0) {
                 NteCard {
-                    Text(
-                        strings.petitFpsLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            strings.petitFpsLabel,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PetitToggle(
+                            checked = vm.petitFpsEnabled,
+                            onCheckedChange = { vm.updatePetitFpsEnabled(it) },
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PetitFpsOptions.presets.forEach { fps ->
@@ -192,44 +201,30 @@ fun PetitConfigScreen(vm: AppViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
-                        Switch(
+                        PetitToggle(
                             checked = vm.petitResolutionBoost,
                             onCheckedChange = { vm.setResolutionBoost(it) },
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PetitResolutionOptions.values.forEach { target ->
+                            NteChoiceButton(
+                                label = if (strings.english) {
+                                    PetitResolutionOptions.labelEn(target)
+                                } else {
+                                    PetitResolutionOptions.labelZh(target)
+                                },
+                                selected = vm.petitResolutionHeight == target,
+                                enabled = vm.petitResolutionBoost,
+                                modifier = Modifier.weight(1f),
+                                height = 38.dp,
+                                onClick = { vm.selectPetitResolutionHeight(target) },
+                            )
+                        }
+                    }
                 }
             }
-
-            Spacer(Modifier.height(12.dp))
-            val fps = vm.petitFps
-            val lsp = petit.lsp?.takeIf { it.injected }
-            val applied = lsp?.capApplied(fps) == true
-            val maxHz = lsp?.maxHz?.takeIf { it > 0f && it + 0.5f < fps }
-            val currentHz = lsp?.hz?.takeIf { it > 0f && it + 0.5f < fps }
-            val status = when {
-                fps == 60 && lsp == null && petit.prefs?.fps == 60 -> strings.petitPrefsSet60
-                !petit.rootGranted -> strings.petitNoRoot
-                !petit.lspActive && lsp == null -> strings.lspNotActivated
-                !petit.gameRunning -> strings.petitGameNotRunning
-                lsp == null -> strings.petitLspNotInjected
-                lsp.error == "disabled" -> strings.petitLspPending
-                lsp.error != null -> strings.unityFpsError(lsp.error) ?: strings.petitLspPending
-                !applied -> strings.petitLspPending
-                maxHz != null -> strings.petitLspLowMaxHz(maxHz)
-                currentHz != null -> strings.petitLspLowCurrentHz(currentHz)
-                else -> strings.petitLspInjected(fps)
-            }
-            Text(
-                text = status,
-                style = MaterialTheme.typography.bodySmall,
-                color = when {
-                    fps == 60 && lsp == null && petit.prefs?.fps == 60 -> extra.success
-                    applied && maxHz == null && currentHz == null -> extra.success
-                    !petit.lspActive && lsp == null -> extra.danger
-                    else -> extra.warning
-                },
-                modifier = Modifier.padding(start = 4.dp),
-            )
 
             Spacer(Modifier.height(130.dp))
         }
@@ -276,6 +271,42 @@ fun PetitConfigScreen(vm: AppViewModel) {
             vm = vm,
             selectedStateLabel = if (installed) strings.installed else strings.notInstalled,
             onDismiss = { showServerSheet = false },
+        )
+    }
+}
+
+/** 页面上自绘开关：Material3 的 Switch 在本主题白色卡片上关闭态不可见，这里显式画轨道和滑块。 */
+@Composable
+private fun PetitToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val track = if (checked) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    }
+    val border = if (checked) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val thumbColor = Color.White
+    Box(
+        modifier = Modifier
+            .size(width = 50.dp, height = 30.dp)
+            .clip(CircleShape)
+            .background(track)
+            .border(1.dp, border, CircleShape)
+            .clickable { onCheckedChange(!checked) }
+            .padding(2.dp),
+        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(thumbColor),
         )
     }
 }

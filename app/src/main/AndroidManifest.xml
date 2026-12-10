@@ -126,6 +126,10 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <service
+            android:name=".core.diagnostics.EndfieldFrameRateService"
+            android:exported="true" />
+
     </application>
 
 </manifest>

@@ -322,9 +322,10 @@ class DiagnosticCaptureService : Service() {
         val connected = EndfieldPreferences.service.value
         appendLine("LSPosed 设置服务已连接：${connected != null}")
         if (connected != null) {
-            runCatching { EndfieldPreferences.read(connected, region) }.onSuccess { (fps, resolution) ->
+            runCatching { EndfieldPreferences.read(connected, region) }.onSuccess { (fps, resolution, liveFps) ->
                 appendLine("终末地已保存帧率：${if (fps == 0) "跟随游戏" else fps}")
                 appendLine("终末地已保存分辨率选项：${resolution.label}")
+                appendLine("终末地实时帧率悬浮窗：$liveFps")
             }.onFailure { appendLine("无法读取当前区服的终末地设置") }
         }
         appendLine("终末地引擎读回表示帧率设置值，渲染回调频率表示引擎侧提交节奏。")

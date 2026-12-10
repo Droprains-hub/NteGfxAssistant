@@ -40,12 +40,64 @@ object LspControl {
     suspend fun syncResolutionSerialized(pkg: String, enabled: Boolean): Boolean =
         withContext(controlDispatcher) { writeFiles(pkg, "resolution" to if (enabled) 1 else 0) }
 
+    /**
+     * 星布谷地帧率总开关。
+     *
+     * fps_enabled=0 时模块恢复启动时的原帧率；enabled 保持 1，
+     * 模块要继续处理分辨率增强和心跳。
+     */
+    suspend fun syncPetitFps(pkg: String, fps: Int, fpsEnabled: Boolean): Boolean =
+        withContext(controlDispatcher) {
+            writeFiles(
+                pkg,
+                "target_fps" to fps,
+                "fps_enabled" to if (fpsEnabled) 1 else 0,
+                "enabled" to 1,
+            )
+        }
+
+    /** 星布谷地分辨率增强：总闸门 + 目标高度（1080/1440/2160，0=设备原生）。 */
+    suspend fun syncPetitResolution(pkg: String, enabled: Boolean, height: Int): Boolean =
+        withContext(controlDispatcher) {
+            writeFiles(
+                pkg,
+                "resolution" to if (enabled) 1 else 0,
+                "resolution_height" to height,
+            )
+        }
+
+    /** 蓝色星原分辨率增强：开关 + 目标高度（1080/1440/2160）。 */
+    suspend fun syncResolutionSerialized(pkg: String, enabled: Boolean, height: Int): Boolean =
+        withContext(controlDispatcher) {
+            writeFiles(
+                pkg,
+                "resolution" to if (enabled) 1 else 0,
+                "resolution_height" to height,
+            )
+        }
+
     suspend fun writeTargetFps(pkg: String, fps: Int): Boolean =
         withContext(controlDispatcher) { writeFiles(pkg, "target_fps" to fps) }
 
     suspend fun syncAzur(pkg: String, fps: Int, enabled: Boolean): Boolean =
         withContext(controlDispatcher) {
             writeFiles(pkg, "target_fps" to fps, "enabled" to if (enabled) 1 else 0)
+        }
+
+    /**
+     * 蓝色星原帧率总开关。
+     *
+     * `fps_enabled=0` 时模块完全不写帧率（不还原 60，保持当时的运行值）；
+     * `enabled` 仍然保持 1，模块要活着才能处理分辨率增强和心跳。
+     */
+    suspend fun syncAzurFps(pkg: String, fps: Int, fpsEnabled: Boolean): Boolean =
+        withContext(controlDispatcher) {
+            writeFiles(
+                pkg,
+                "target_fps" to fps,
+                "fps_enabled" to if (fpsEnabled) 1 else 0,
+                "enabled" to 1,
+            )
         }
 
     /**

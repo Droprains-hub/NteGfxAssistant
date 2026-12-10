@@ -157,6 +157,11 @@ internal object PetitModule {
             native, tfrAddr, cachedAddr, modeAddr, setterAddr, supportsModeZero = true,
         )
         var lastFrameRateStatus: Triple<Int, Int, String?>? = null
+        // 总开关关闭时恢复到这个值，而不是继续保留上次注入的帧率。
+        val startupTarget = native.readInt(tfrAddr)
+        val originalFps = startupTarget.takeIf { it in 1..240 } ?: DEFAULT_TARGET_FPS
+        var originalRestored = false
+        log("原帧率=$originalFps")
 
         // 视距初始化钩子曾在 UnityMain 的 QualitySettings 构造过程中触发原生崩溃。
         var originalResolution: Pair<Int, Int>? = null
@@ -170,19 +175,28 @@ internal object PetitModule {
                 val desired = readTargetFps(app)
                 val (curMaxHz, curHz) = displayInfo(app)
                 val controlOn = readControl(app)
+                val fpsEnabled = controlOn && readFpsEnabled(app)
                 val effective = displayRate.effectiveFps(desired)
-                val error = if (controlOn) {
+                val error = if (fpsEnabled) {
+                    originalRestored = false
                     frameRate.update(effective, mode) {
-                        readControl(app) && readTargetFps(app) == desired &&
+                        readControl(app) && readFpsEnabled(app) &&
+                            readTargetFps(app) == desired &&
                             displayRate.effectiveFps(desired) == effective
                     }
                 } else {
-                    frameRate.reset()
+                    // 只恢复一次；engine 还没就绪时下一轮继续试。
+                    if (!originalRestored) {
+                        val restore = frameRate.update(originalFps, mode) {
+                            !readControl(app) || !readFpsEnabled(app)
+                        }
+                        if (restore == null || restore == "applying") originalRestored = true
+                    }
                     "disabled"
                 }
                 val value = native.readInt(tfrAddr)
                 val cached = native.readInt(cachedAddr)
-                val useDisplayMode = controlOn && error != "engine_not_ready"
+                val useDisplayMode = fpsEnabled && error != "engine_not_ready"
                 displayRate.request(desired.takeIf { useDisplayMode })
                 if (lastFrameRateStatus != Triple(desired, effective, error)) {
                     log("FPS target=$desired effective=$effective value=$value cached=$cached mode=$mode status=${error ?: "applied"}")
@@ -191,6 +205,7 @@ internal object PetitModule {
 
                 // ---------------------------------------------------- 分辨率增强
                 val boost = readResolutionBoost(app)
+                val targetHeight = readResolutionHeight(app)
                 var requested: Pair<Int, Int>? = null
                 var current: Pair<Int, Int>? = null
                 val manager = native.readPtr(base + SCREEN_MANAGER_PTR_OFFSET)
@@ -202,7 +217,20 @@ internal object PetitModule {
                 }
                 // 用游戏自己的当前朝向决定横/竖，避免 App 在前台（竖屏）时把游戏压成竖屏尺寸。
                 val (screenW, screenH) = realDisplaySize(app, current)
-                if (manager != 0L && screenW > 0 && screenH > 0) {
+                // 档位只给高度，宽度按设备比例算；0 = 设备原生。
+                val target = if (screenW > 0 && screenH > 0) {
+                    if (targetHeight == 0) {
+                        screenW to screenH
+                    } else {
+                        val width = (screenW.toDouble() * targetHeight / screenH)
+                            .toInt()
+                            .let { if (it % 2 == 0) it else it + 1 }
+                        if (width > 0) width to targetHeight else null
+                    }
+                } else {
+                    null
+                }
+                if (manager != 0L && target != null) {
                     val cur = current
                     if (boost && resolutionSupported) {
                         if (originalResolution == null &&
@@ -214,11 +242,11 @@ internal object PetitModule {
                         }
                         val now = SystemClock.elapsedRealtime()
                         if (cur != null && cur.first > 0 && cur.second > 0 &&
-                            cur != (screenW to screenH) &&
+                            cur != target &&
                             now - lastResolutionRequestAt > 3_000L
                         ) {
                             lastResolutionRequestAt = now
-                            requestResolution(native, setResolutionAddr, screenW, screenH)
+                            requestResolution(native, setResolutionAddr, target.first, target.second)
                         }
                     } else if (!boost) {
                         val original = originalResolution
@@ -239,14 +267,16 @@ internal object PetitModule {
                     appendLine("effective=$effective")
                     appendLine("res=${if (boost) "on" else "off"}")
                     appendLine("resscreen=${screenW}x${screenH}")
+                    appendLine("resh=$targetHeight")
+                    appendLine("restarget=${target?.first ?: -1}x${target?.second ?: -1}")
                     appendLine("resreq=${requested?.first ?: -1}x${requested?.second ?: -1}")
                     appendLine("rescur=${current?.first ?: -1}x${current?.second ?: -1}")
                     appendLine("rescall=${if (resolutionCallOk.get()) 1 else 0}")
                     if (!resolutionSupported) appendLine("reserr=unsupported_signature")
                 }
                 heartbeat(
-                    app, pkg, desired.takeIf { controlOn }, value, cached, curMaxHz, curHz,
-                    libSize, mode, if (controlOn) "setter" else "none", error, extra = resExtra,
+                    app, pkg, desired.takeIf { fpsEnabled }, value, cached, curMaxHz, curHz,
+                    libSize, mode, if (fpsEnabled) "setter" else "none", error, extra = resExtra,
                 )
             }.onFailure { log("异常：${it.message}") }
             Thread.sleep(1_000L)
@@ -272,6 +302,19 @@ internal object PetitModule {
     /** 分辨率增强开关：files/ntegfx/resolution = 1/0；缺文件按关闭。 */
     private fun readResolutionBoost(app: Application): Boolean = runCatching {
         val file = File(app.filesDir, "ntegfx/resolution")
+        file.isFile && file.readText().trim() == "1"
+    }.getOrDefault(false)
+
+    /** 分辨率目标高度：1080 / 1440 / 2160；0 或缺失 = 设备原生。 */
+    private fun readResolutionHeight(app: Application): Int = runCatching {
+        val file = File(app.filesDir, "ntegfx/resolution_height")
+        val value = if (file.isFile) file.readText().trim().toIntOrNull() else null
+        if (value == 1080 || value == 1440 || value == 2160) value else 0
+    }.getOrDefault(0)
+
+    /** 帧率总开关：files/ntegfx/fps_enabled = 1/0；缺文件按关闭。 */
+    private fun readFpsEnabled(app: Application): Boolean = runCatching {
+        val file = File(app.filesDir, "ntegfx/fps_enabled")
         file.isFile && file.readText().trim() == "1"
     }.getOrDefault(false)
 

@@ -7,6 +7,8 @@ internal object EndfieldGraphics {
     const val DIAGNOSTIC_TAG = "NteGfxEndfield"
     const val FPS = "target_fps"
     const val RESOLUTION = "resolution"
+    const val LIVE_FPS = "live_fps"
+    const val LIVE_APPEARANCE = "live_fps_appearance"
 
     val fpsPresets = AzurFpsOptions.values
 
@@ -43,5 +45,25 @@ internal enum class EndfieldResolution(val label: String, private val shortEdge:
 
     companion object {
         fun read(name: String?) = entries.firstOrNull { it.name == name } ?: ORIGINAL
+    }
+}
+
+internal data class EndfieldOverlayPalette(
+    val surface: Int,
+    val input: Int,
+    val border: Int,
+    val text: Int,
+    val supportingText: Int,
+    val accent: Int,
+    val onAccent: Int,
+) {
+    fun encode(): String = listOf(surface, input, border, text, supportingText, accent, onAccent).joinToString(",")
+
+    companion object {
+        fun read(encoded: String?): EndfieldOverlayPalette? {
+            val fields = encoded?.split(',')?.mapNotNull(String::toIntOrNull) ?: return null
+            if (fields.size != 7 || encoded.count { it == ',' } != 6) return null
+            return EndfieldOverlayPalette(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6])
+        }
     }
 }

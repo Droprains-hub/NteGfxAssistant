@@ -449,6 +449,13 @@ class UiStrings(val english: Boolean) {
         if (english) "Custom · $fps" else "自定义 · $fps"
 
     val azurResolutionBoost get() = t("渲染分辨率增强", "Render resolution boost")
+    fun azurResolutionTier(height: Int): String = when (height) {
+        1080 -> "1K"
+        1440 -> "2K"
+        2160 -> "3K"
+        else -> "${height}p"
+    }
+    val azurResolutionDevice get() = t("设备分辨率", "Device")
     fun regionName(region: AzurRegion): String = if (english) region.labelEn else region.labelZh
 
     val azurLspUnsupportedBuild get() = t("该游戏构建未适配", "Unsupported game build")
