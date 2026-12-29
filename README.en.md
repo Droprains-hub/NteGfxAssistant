@@ -2,6 +2,19 @@
 
 <p align="center"><strong>鸢梦画质助手</strong>　·　Android 10+　·　V2.0.3 (219)　·　<a href="./README.md">简体中文</a></p>
 
+<p align="center">
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/stargazers"><img src="https://img.shields.io/github/stars/Droprains-hub/NteGfxAssistant?style=for-the-badge&amp;label=Stars&amp;labelColor=323a4b&amp;color=b66a12" alt="GitHub stars"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/forks"><img src="https://img.shields.io/github/forks/Droprains-hub/NteGfxAssistant?style=for-the-badge&amp;label=Forks&amp;labelColor=323a4b&amp;color=5365b7" alt="GitHub forks"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/releases"><img src="https://img.shields.io/github/downloads/Droprains-hub/NteGfxAssistant/total?style=for-the-badge&amp;label=Downloads&amp;labelColor=323a4b&amp;color=057b76" alt="Total release asset downloads"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/releases/latest"><img src="https://img.shields.io/github/v/release/Droprains-hub/NteGfxAssistant?style=for-the-badge&amp;label=Release&amp;labelColor=323a4b&amp;color=2967b5" alt="Latest release"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/commits/main/"><img src="https://img.shields.io/github/last-commit/Droprains-hub/NteGfxAssistant/main?style=for-the-badge&amp;label=Updated&amp;labelColor=323a4b&amp;color=7055b1" alt="Most recent commit on main"></a>
+  <br>
+  <a href="./build.gradle.kts"><img src="https://img.shields.io/badge/Kotlin-2.2.21-7650cc?style=flat-square&amp;logo=kotlin&amp;logoColor=white&amp;labelColor=323a4b" alt="Kotlin 2.2.21"></a>
+  <a href="./app/build.gradle.kts"><img src="https://img.shields.io/badge/C%2B%2B-17-1864ab?style=flat-square&amp;logo=cplusplus&amp;logoColor=white&amp;labelColor=323a4b" alt="C++17"></a>
+  <a href="./app/build.gradle.kts"><img src="https://img.shields.io/badge/Jetpack%20Compose-BOM%202025.12.01-107669?style=flat-square&amp;logo=jetpackcompose&amp;logoColor=white&amp;labelColor=323a4b" alt="Jetpack Compose BOM 2025.12.01"></a>
+  <a href="./gradle/wrapper/gradle-wrapper.properties"><img src="https://img.shields.io/badge/Gradle-8.13-14778a?style=flat-square&amp;logo=gradle&amp;logoColor=white&amp;labelColor=323a4b" alt="Gradle 8.13"></a>
+</p>
+
 ## Overview
 
 Yuanmeng Graphics Assistant (formerly NteGfxAssistant) is a graphics enhancement tool for **Android 10 and later**. It lets you adjust frame rate, render resolution and scene detail across multiple anime-style games.
@@ -125,6 +138,17 @@ The [app build script](./app/build.gradle.kts) enables R8 code shrinking and res
 - **SDK or Clang not found** — Check the SDK path and installed NDK version. If set, `ANDROID_NDK_HOME` should point to the version directory containing `toolchains`.
 - **The Windows test runner cannot find compiled classes** — Move the project to a short ASCII-only path and rerun the unit tests.
 - **Skipped tests** — Some tests depend on external samples, models or system tools. Check the skipped cases in the JUnit report to understand which scenarios the run covered.
+
+## Star History
+
+<p align="center">
+  <a href="https://www.star-history.com/?repos=Droprains-hub%2FNteGfxAssistant&amp;type=date&amp;legend=top-left">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Droprains-hub/NteGfxAssistant&amp;type=date&amp;theme=dark&amp;legend=top-left">
+      <img src="https://api.star-history.com/chart?repos=Droprains-hub/NteGfxAssistant&amp;type=date&amp;legend=top-left" alt="GitHub stars over time for Yuanmeng Graphics Assistant" width="800">
+    </picture>
+  </a>
+</p>
 
 ## License
 

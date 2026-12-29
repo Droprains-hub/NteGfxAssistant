@@ -2,6 +2,19 @@
 
 <p align="center"><strong>Yuanmeng Graphics Assistant</strong>　·　Android 10+　·　V2.0.3 (219)　·　<a href="./README.en.md">English</a></p>
 
+<p align="center">
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/stargazers"><img src="https://img.shields.io/github/stars/Droprains-hub/NteGfxAssistant?style=for-the-badge&amp;label=Stars&amp;labelColor=323a4b&amp;color=b66a12" alt="GitHub Stars"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/forks"><img src="https://img.shields.io/github/forks/Droprains-hub/NteGfxAssistant?style=for-the-badge&amp;label=Forks&amp;labelColor=323a4b&amp;color=5365b7" alt="GitHub Forks"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/releases"><img src="https://img.shields.io/github/downloads/Droprains-hub/NteGfxAssistant/total?style=for-the-badge&amp;label=Downloads&amp;labelColor=323a4b&amp;color=057b76" alt="Release 附件总下载量"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/releases/latest"><img src="https://img.shields.io/github/v/release/Droprains-hub/NteGfxAssistant?style=for-the-badge&amp;label=Release&amp;labelColor=323a4b&amp;color=2967b5" alt="最新正式版本"></a>
+  <a href="https://github.com/Droprains-hub/NteGfxAssistant/commits/main/"><img src="https://img.shields.io/github/last-commit/Droprains-hub/NteGfxAssistant/main?style=for-the-badge&amp;label=Updated&amp;labelColor=323a4b&amp;color=7055b1" alt="main 分支最近提交"></a>
+  <br>
+  <a href="./build.gradle.kts"><img src="https://img.shields.io/badge/Kotlin-2.2.21-7650cc?style=flat-square&amp;logo=kotlin&amp;logoColor=white&amp;labelColor=323a4b" alt="Kotlin 2.2.21"></a>
+  <a href="./app/build.gradle.kts"><img src="https://img.shields.io/badge/C%2B%2B-17-1864ab?style=flat-square&amp;logo=cplusplus&amp;logoColor=white&amp;labelColor=323a4b" alt="C++17"></a>
+  <a href="./app/build.gradle.kts"><img src="https://img.shields.io/badge/Jetpack%20Compose-BOM%202025.12.01-107669?style=flat-square&amp;logo=jetpackcompose&amp;logoColor=white&amp;labelColor=323a4b" alt="Jetpack Compose BOM 2025.12.01"></a>
+  <a href="./gradle/wrapper/gradle-wrapper.properties"><img src="https://img.shields.io/badge/Gradle-8.13-14778a?style=flat-square&amp;logo=gradle&amp;logoColor=white&amp;labelColor=323a4b" alt="Gradle 8.13"></a>
+</p>
+
 ## 项目简介
 
 鸢梦画质助手（原「异环画质助手」）是一款面向 **Android 10 及以上版本**的画质增强工具，为多款二次元游戏提供帧率、渲染分辨率与场景细节配置等功能
@@ -126,7 +139,16 @@
 - **Windows 测试进程找不到已编译的类**　将工程移至较短的纯英文路径后重新执行单元测试。
 - **部分用例被跳过**　部分测试依赖外部样本、模型或系统工具。查看 JUnit 报告中的跳过记录，确认本次验证覆盖了哪些场景。
 
+## Star History
 
+<p align="center">
+  <a href="https://www.star-history.com/?repos=Droprains-hub%2FNteGfxAssistant&amp;type=date&amp;legend=top-left">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Droprains-hub/NteGfxAssistant&amp;type=date&amp;theme=dark&amp;legend=top-left">
+      <img src="https://api.star-history.com/chart?repos=Droprains-hub/NteGfxAssistant&amp;type=date&amp;legend=top-left" alt="鸢梦画质助手 GitHub Star 数量随时间的变化" width="800">
+    </picture>
+  </a>
+</p>
 
 ## 许可
 
