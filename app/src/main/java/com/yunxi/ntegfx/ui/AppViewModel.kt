@@ -18,7 +18,7 @@ import com.yunxi.ntegfx.core.lsp.AzurProbe
 import com.yunxi.ntegfx.core.lsp.LspActivation
 import com.yunxi.ntegfx.core.lsp.LspControl
 import com.yunxi.ntegfx.core.lsp.LspStatus
-import com.yunxi.ntegfx.core.lsp.XposedFramework
+import com.yunxi.ntegfx.core.lsp.LspFramework
 import com.yunxi.ntegfx.core.lsp.XposedServices
 import com.yunxi.ntegfx.core.prefs.AppPrefs
 import com.yunxi.ntegfx.core.prefs.AccentColor
@@ -135,13 +135,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     internal var lsp by mutableStateOf<LspActivation.State?>(null)
         private set
     val lspActive get() = lsp?.active == true
-    val frameworkName get() = lsp?.label ?: "Xposed"
+    val vectorDetected get() = lsp?.vectorDetected == true
 
-    /** Recheck just the module, without resetting unsaved graphics edits. */
+    /** Before game selection only check the loader identity, without requesting root or game scope. */
     internal fun refreshLsp() {
-        if (!hasSelectedGame) return
         lspJob?.cancel()
-        val pkg = activePackage
+        val pkg = activePackage.takeIf { hasSelectedGame }
         val services = XposedServices.bound.value
         val granted = root.granted
         if (lsp?.service?.let { it !in services } == true) lsp = null
@@ -150,22 +149,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val app = getApplication<Application>()
                 fun probe() = LspActivation.detect(app, pkg, granted)
                 val first = probe()
-                if (first.service != null && (first.authorized == null || first.framework == null)) {
+                if (services.isNotEmpty() && !first.vectorDetected &&
+                    (first.service == null || (pkg != null && first.authorized == null))
+                ) {
                     delay(250L)
-                    val next = probe()
-                    if (next.service !== first.service) next else next.copy(
-                        framework = next.framework ?: first.framework,
-                        authorized = next.authorized ?: first.authorized,
-                    )
+                    probe()
                 } else first
             }
-            if (pkg == activePackage && services === XposedServices.bound.value) lsp = state
+            if (pkg == activePackage.takeIf { hasSelectedGame } && services === XposedServices.bound.value) {
+                lsp = state
+            }
         }
     }
 
     private fun resetLsp() {
         lspJob?.cancel()
-        lsp = null
+        // A rejected loader is independent of the selected game.
+        if (!vectorDetected) lsp = null
     }
 
     var channel by mutableStateOf(Channel.AZUR)
@@ -310,7 +310,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        if (kind != ChannelKind.UNITY_FPS && kind != ChannelKind.UNITY_PREFS) {
+        val playerPrefsOnly = kind == ChannelKind.UNITY_PREFS && fps == 60
+        val unity = kind == ChannelKind.UNITY_FPS || kind == ChannelKind.UNITY_PREFS
+        if (!unity || (vectorDetected && !playerPrefsOnly)) {
             runCatching { app.startActivity(intent) }
                 .onFailure { message = "启动游戏失败：${it.message}" }
             return
@@ -328,9 +330,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
-            val synced = syncUnityFps(kind, pkg, fps)
-            val needsPrefs = kind == ChannelKind.UNITY_PREFS && fps == 60
-            val prefsApplied = if (needsPrefs) {
+            val synced = !vectorDetected && syncUnityFps(kind, pkg, fps)
+            val prefsApplied = if (playerPrefsOnly) {
                 withContext(Dispatchers.IO) {
                     runCatching {
                         if (petitPrefs.isGameRunning(pkg)) petitPrefs.state(pkg).fps == 60
@@ -340,8 +341,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else false
             val currentFps = if (kind == ChannelKind.UNITY_PREFS) petitFps else azurFps
             if (channel.kind != kind || currentPkg != pkg || currentFps != fps) return@launch
-            if (needsPrefs) setPending60(!prefsApplied)
-            if (needsPrefs && !prefsApplied) {
+            if (playerPrefsOnly) setPending60(!prefsApplied)
+            if (playerPrefsOnly && !prefsApplied) {
                 message = "设置失败，将在游戏初始化并退出后重试"
             }
             if (!synced && !prefsApplied) {
@@ -414,7 +415,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         refreshJob = viewModelScope.launch {
             checking = true
             val skipRoot = !requestRoot && !standalone && target.kind == ChannelKind.GENSHIN &&
-                !root.granted && !LspActivation.managerPresent(getApplication())
+                !root.granted && !withContext(Dispatchers.IO) { LspActivation.managerPresent(getApplication()) }
             val status = if (skipRoot) root else withContext(Dispatchers.IO) {
                 if (requestRoot) RootDetector.requestAccess()
                 RootDetector.detect()
@@ -543,7 +544,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 总开关关闭后，保留上次选择，不再接收新的帧率。 */
     fun selectAzurFps(fps: Int) {
-        if (channel.kind != ChannelKind.UNITY_FPS || !azurFpsEnabled || !AzurFpsOptions.isValid(fps)) return
+        if (vectorDetected || channel.kind != ChannelKind.UNITY_FPS || !azurFpsEnabled || !AzurFpsOptions.isValid(fps)) return
         val changed = azurFps != fps
         azurFps = fps
         val pkg = currentPkg
@@ -565,7 +566,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 帧率总开关：关掉后模块完全停止写帧率，保持当前运行值。 */
     fun applyAzurFpsEnabled(enabled: Boolean) {
-        if (channel.kind != ChannelKind.UNITY_FPS || azurFpsEnabled == enabled) return
+        if (vectorDetected || channel.kind != ChannelKind.UNITY_FPS || azurFpsEnabled == enabled) return
         azurFpsEnabled = enabled
         viewModelScope.launch { prefs.setAzurFpsEnabled(enabled) }
         val pkg = currentPkg
@@ -597,7 +598,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (channel.kind != ChannelKind.UNITY_FPS || checking) return
         viewModelScope.launch {
             azur = azur.copy(loading = true)
-            val app = getApplication<Application>()
             val pkg = currentPkg
             val installed = repo.isInstalled(channel, pkg)
             val version = repo.gameVersion(channel, pkg)
@@ -609,24 +609,24 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             val lsp = if (root.granted) {
                 withContext(Dispatchers.IO) {
-                    runCatching { LspStatus.probe(app, pkg, gamePid) }.getOrNull()
+                    runCatching { LspStatus.probe(pkg, gamePid) }.getOrNull()
                 }
             } else {
                 null
             }
-            var control = if (root.granted) {
+            var control = if (root.granted && !vectorDetected) {
                 withContext(Dispatchers.IO) { runCatching { LspControl.read(pkg) }.getOrNull() }
             } else {
                 null
             }
             // 注入开关已从界面移除：历史版本留下的 enabled=0 在这里自动恢复。
-            if (installed && root.granted && control == false) {
+            if (installed && root.granted && !vectorDetected && control == false) {
                 val synced = runCatching { LspControl.syncAzur(pkg, azurFps, true) }.getOrDefault(false)
                 if (synced) control = true
             }
             // 帧率总开关 / 目标帧率与 App 选择对齐；App 被提前杀掉时这里会自愈。
             if (channel.kind != ChannelKind.UNITY_FPS || currentPkg != pkg) return@launch
-            if (installed && root.granted && control != false &&
+            if (installed && root.granted && !vectorDetected && control != false &&
                 lastAzurFpsSync != Triple(pkg, azurFps, azurFpsEnabled)
             ) {
                 val synced = runCatching {
@@ -636,7 +636,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             // 分辨率开关与当前选择对齐；App 被提前杀掉时这里会自愈。
             if (channel.kind != ChannelKind.UNITY_FPS || currentPkg != pkg) return@launch
-            if (installed && root.granted &&
+            if (installed && root.granted && !vectorDetected &&
                 lastAzurResolutionSync != Triple(pkg, azurResolutionBoost, azurResolutionHeight)
             ) {
                 val synced = runCatching {
@@ -665,7 +665,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 开关 LSPosed 方案：写控制文件，游戏内模块 2 秒内响应（关闭时还原 60 帧）。 */
     fun setLspEnabled(enabled: Boolean) {
-        if (channel.kind != ChannelKind.UNITY_FPS || azur.busy) return
+        if (vectorDetected || channel.kind != ChannelKind.UNITY_FPS || azur.busy) return
         val pkg = currentPkg
         val fps = azurFps
         viewModelScope.launch {
@@ -678,23 +678,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Some framework builds have no standalone launchable manager. */
     fun openLsposed() {
         val app = getApplication<Application>()
-        val managers = lsp?.framework?.let { listOf(it) } ?: XposedFramework.entries
-        for (framework in managers) {
-            val pkg = framework.manager
-            val launch = runCatching { app.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
-            val alternate = when (framework) {
-                XposedFramework.VECTOR -> Intent(Intent.ACTION_MAIN).addCategory("$pkg.LAUNCH_MANAGER")
-                XposedFramework.LSPOSED -> Intent("$pkg.LAUNCH_MANAGER")
-            }
-            for (intent in listOfNotNull(launch, alternate.setPackage(pkg))) {
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (runCatching { app.startActivity(intent) }.isSuccess) return
-            }
+        val pkg = LspFramework.MANAGER
+        val launch = runCatching { app.packageManager.getLaunchIntentForPackage(pkg) }.getOrNull()
+        val alternate = Intent("$pkg.LAUNCH_MANAGER").setPackage(pkg)
+        for (intent in listOfNotNull(launch, alternate)) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { app.startActivity(intent) }.isSuccess) return
         }
-        message = "未找到 $frameworkName 管理器，请从系统通知或模块管理入口打开，勾选本模块与当前游戏"
+        message = "未找到 LSPosed 管理器，请从系统通知或模块管理入口打开，勾选本模块与当前游戏"
     }
 
     // ------------------------------------------------------------ 星布谷地帧率（LSPosed 注入）
@@ -706,7 +699,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun selectPetitFps(fps: Int) {
         if (!supportsPetit(currentPkg)) return
-        if (!PetitFpsOptions.isValid(fps)) return
+        if (!PetitFpsOptions.isValid(fps) || (vectorDetected && fps != 60)) return
         val pkg = currentPkg
         if (!repo.isInstalled(channel, pkg)) return
         petitFps = fps
@@ -722,7 +715,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         // 关键写操作放到应用级作用域：用户点完立刻退出 App，也不会被 ViewModel 取消。
         // syncPetitFps 单线程串行，快速连点也保证最后一次选择覆盖前面的。
         if (root.granted) {
-            publishSelectedUnityFps(ChannelKind.UNITY_PREFS, pkg, fps)
+            if (!vectorDetected) publishSelectedUnityFps(ChannelKind.UNITY_PREFS, pkg, fps)
         } else {
             message = "设置失败，请检查 root 权限和游戏区服后重试"
         }
@@ -750,7 +743,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** 帧率总开关：打开才应用所选帧率；关闭时模块恢复启动时的原帧率。 */
     fun updatePetitFpsEnabled(enabled: Boolean) {
         if (!supportsPetit(currentPkg)) return
-        if (petitFpsEnabled == enabled) return
+        if (petitFpsEnabled == enabled || (vectorDetected && enabled && petitFps != 60)) return
         petitFpsEnabled = enabled
         lastControlSync = null
         val pkg = currentPkg
@@ -762,7 +755,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         val fps = petitFps
         AppScope.launch {
-            runCatching { LspControl.syncPetitFps(pkg, fps, enabled) }
+            if (!vectorDetected) runCatching { LspControl.syncPetitFps(pkg, fps, enabled) }
             if (enabled) {
                 if (fps == 60) {
                     val running = runCatching { petitPrefs.isGameRunning(pkg) }.getOrDefault(false)
@@ -791,12 +784,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** 渲染分辨率增强总闸门：关闭时模块恢复原分辨率。 */
     fun setResolutionBoost(enabled: Boolean) {
         if (!supportsPetit(currentPkg)) return
-        if (petitResolutionBoost == enabled) return
+        if (petitResolutionBoost == enabled || (vectorDetected && enabled)) return
         petitResolutionBoost = enabled
         lastResolutionSync = null
         val pkg = currentPkg
         viewModelScope.launch { prefs.setPetitResolutionBoost(enabled) }
-        if (!repo.isInstalled(channel, pkg)) return
+        if (vectorDetected || !repo.isInstalled(channel, pkg)) return
         AppScope.launch {
             runCatching {
                 LspControl.syncPetitResolution(pkg, enabled, petitResolutionHeight)
@@ -806,7 +799,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 选择分辨率档位：1K=1080p / 2K=1440p / 3K=2160p；总闸门关闭时只记录。 */
     fun selectPetitResolutionHeight(height: Int) {
-        if (!supportsPetit(currentPkg)) return
+        if (vectorDetected || !supportsPetit(currentPkg)) return
         if (petitResolutionHeight == height) return
         if (!PetitResolutionOptions.isValid(height)) return
         petitResolutionHeight = height
@@ -821,7 +814,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 蓝色星原渲染分辨率增强：写控制文件，模块下一轮读取后强制设备原生分辨率。 */
     fun setAzurResolutionEnabled(enabled: Boolean) {
-        if (channel.kind != ChannelKind.UNITY_FPS || azurResolutionBoost == enabled) return
+        if (vectorDetected || channel.kind != ChannelKind.UNITY_FPS || azurResolutionBoost == enabled) return
         azurResolutionBoost = enabled
         lastAzurResolutionSync = null
         val pkg = currentPkg
@@ -841,7 +834,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** 切换渲染分辨率档位：1K=1080p / 2K=1440p / 3K=2160p。 */
     fun selectAzurResolutionHeight(height: Int) {
-        if (channel.kind != ChannelKind.UNITY_FPS || azurResolutionHeight == height) return
+        if (vectorDetected || channel.kind != ChannelKind.UNITY_FPS || azurResolutionHeight == height) return
         if (!AzurResolutionOptions.isValid(height)) return
         azurResolutionHeight = height
         lastAzurResolutionSync = null
@@ -866,7 +859,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 petit = petit.copy(loading = true)
-                val app = getApplication<Application>()
                 val installedRegions = PetitRegion.entries
                     .filter { repo.isInstalled(channel, it.pkg) }
                     .toSet()
@@ -921,7 +913,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
                 val lsp = if (rootOk && running) {
                     withContext(Dispatchers.IO) {
-                        runCatching { LspStatus.probe(app, pkg, gamePid, "petit120.txt", 60) }.getOrNull()
+                        runCatching { LspStatus.probe(pkg, gamePid, "petit120.txt", 60) }.getOrNull()
                     }
                 } else {
                     null
@@ -938,7 +930,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
                 val controlKey = Triple(pkg, fps, fpsEnabled)
-                if (installed && rootOk && (lastControlSync != controlKey || controlOutOfSync)) {
+                if (installed && rootOk && !vectorDetected && (lastControlSync != controlKey || controlOutOfSync)) {
                     val synced = runCatching {
                         LspControl.syncPetitFps(pkg, fps, fpsEnabled)
                     }.getOrDefault(false)
@@ -949,7 +941,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
                 // 分辨率总闸门/档位与当前选择对齐；App 被提前杀掉时这里会自愈。
                 val resolutionKey = Triple(pkg, petitResolutionBoost, petitResolutionHeight)
-                if (installed && rootOk && lastResolutionSync != resolutionKey) {
+                if (installed && rootOk && !vectorDetected && lastResolutionSync != resolutionKey) {
                     val synced = runCatching {
                         LspControl.syncPetitResolution(
                             pkg, petitResolutionBoost, petitResolutionHeight,

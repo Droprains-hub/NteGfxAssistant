@@ -250,7 +250,8 @@ fun ConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
         }
         TextButton(
             onClick = { showResetDialog = true },
-            enabled = canEdit && !vm.applying,
+            enabled = (canEdit || (vm.vectorDetected && initialized && vm.root.granted)) &&
+                !vm.applying && !vm.resetting,
             modifier = buttonModifier,
         ) {
             Text(strings.restoreDefaults, color = extra.danger)
@@ -309,6 +310,10 @@ fun ConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    if (vm.vectorDetected) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(strings.vectorUnsupported, style = MaterialTheme.typography.bodySmall)
+                                    }
                                     Spacer(Modifier.height(12.dp))
                                     Button(
                                         onClick = { vm.initializeConfig() },
@@ -329,8 +334,9 @@ fun ConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                                 NteCard(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
                                     Text(
                                         text = when {
+                                            vm.vectorDetected -> strings.vectorUnsupported
                                             !vm.root.granted -> strings.stateNoRoot
-                                            !vm.lspActive -> strings.lspEnableHint(vm.frameworkName)
+                                            !vm.lspActive -> strings.lspEnableHint
                                             !installed -> strings.emptyHint
                                             snapshot?.state == ConfigState.UNKNOWN -> strings.stateUnknown
                                             else -> strings.initRequired

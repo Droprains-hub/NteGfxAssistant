@@ -116,7 +116,7 @@ internal fun GenshinConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
         } else null
     }
     val scope = rememberCoroutineScope()
-    val service = vm.lsp?.service
+    val service = vm.lsp?.service?.takeUnless { vm.vectorDetected }
     var pendingAction by remember(service, server) { mutableStateOf<(() -> Unit)?>(null) }
     val pendingScope = pendingAction != null
     var scopeAttempt by remember { mutableIntStateOf(0) }
@@ -239,9 +239,8 @@ internal fun GenshinConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
             apply(enabled)
             return
         }
-        val framework = vm.frameworkName
-        val failed = label("请在 $framework 勾选${strings.channelName(vm.channel)}",
-            "Select ${strings.channelName(vm.channel)} in $framework")
+        val failed = label("请在 LSPosed 勾选${strings.channelName(vm.channel)}",
+            "Select ${strings.channelName(vm.channel)} in LSPosed")
         val current = service
         if (current == null) {
             error = failed
@@ -278,9 +277,10 @@ internal fun GenshinConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
         if (frames != null) GenshinFrameCard(frames, busy || pendingScope) { error = "" }
         @Composable fun rootStatus() {
             if (!vm.root.granted) Text(label("需要 Root 权限", "Root required"))
-            if (vm.lsp != null && service == null) {
-                Text(if (vm.lspActive) strings.moduleServiceMissing(vm.frameworkName)
-                    else strings.lspEnableHint(vm.frameworkName))
+            if (vm.vectorDetected) {
+                Text(strings.vectorUnsupported)
+            } else if (vm.lsp != null && service == null) {
+                Text(if (vm.lspActive) strings.moduleServiceMissing else strings.lspEnableHint)
             }
         }
         if (frames == null) rootStatus()

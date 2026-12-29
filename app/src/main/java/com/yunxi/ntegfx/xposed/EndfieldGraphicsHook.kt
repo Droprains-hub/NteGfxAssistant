@@ -8,7 +8,6 @@ import com.yunxi.ntegfx.data.EndfieldDisplayOptions
 import com.yunxi.ntegfx.data.EndfieldGraphics
 import com.yunxi.ntegfx.data.EndfieldRegion
 import com.yunxi.ntegfx.data.EndfieldResolution
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.util.concurrent.atomic.AtomicBoolean
@@ -16,19 +15,19 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /** The synthetic render wrapper runs on Unity's player thread. */
-class EndfieldGraphicsHook : XposedModule() {
+class EndfieldGraphicsHook : LspModule() {
     private var processRegion: EndfieldRegion? = null
     private var renderHook: Any? = null
     // Reuse the window listener if a later step fails and registration is retried.
     private var installedDisplay: UnityDisplayRate? = null
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         processRegion = EndfieldRegion.ofPackage(param.processName)
     }
 
-    // Vector may deliver PackageReady again for split APKs. Only a live handle counts.
+    // Split APKs may trigger more than one callback. Only a live handle counts.
     @Synchronized
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         val region = processRegion ?: return
         if (!param.isFirstPackage || param.packageName != region.pkg) return
         if (renderHook != null) return

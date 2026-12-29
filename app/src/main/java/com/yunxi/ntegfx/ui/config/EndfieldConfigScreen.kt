@@ -91,8 +91,8 @@ private fun EndfieldRegionSettings(
         onAccent = scheme.onPrimary.toArgb(),
     )
     val dimensions = LocalNteDimens.current
-    val service = vm.lsp?.service
-    val framework = vm.frameworkName
+    val supportedLoader = !vm.vectorDetected
+    val service = vm.lsp?.service?.takeIf { supportedLoader }
     val scope = rememberCoroutineScope()
     var fps by rememberSaveable { mutableStateOf(0) }
     var custom by rememberSaveable { mutableStateOf(false) }
@@ -167,11 +167,12 @@ private fun EndfieldRegionSettings(
         }
         /* Only surface a problem; a healthy module needs no banner. */
         val hint = when {
+            vm.vectorDetected -> strings.vectorUnsupported
             !scopeChecked -> null
-            service == null && vm.lspActive -> strings.moduleServiceMissing(framework)
-            service == null -> label("请在 $framework 中启用画质助手", "Enable the assistant in $framework")
-            scopeConfirmed == false -> label("请在 $framework 作用域中勾选当前渠道", "Select this client in the $framework scope")
-            scopeConfirmed == null -> label("作用域未确认，请在 $framework 检查当前渠道", "Check this client in the $framework scope")
+            service == null && vm.lspActive -> strings.moduleServiceMissing
+            service == null -> label("请在 LSPosed 中启用画质助手", "Enable the assistant in LSPosed")
+            scopeConfirmed == false -> label("请在 LSPosed 作用域中勾选当前渠道", "Select this client in the LSPosed scope")
+            scopeConfirmed == null -> label("作用域未确认，请在 LSPosed 检查当前渠道", "Check this client in the LSPosed scope")
             installedVersion != null && installedVersion != "1.7.2" ->
                 label("当前适配终末地 1.7.2", "Supports Endfield 1.7.2")
             else -> null
@@ -188,6 +189,7 @@ private fun EndfieldRegionSettings(
                     presets = EndfieldGraphics.fpsPresets,
                     current = fps,
                     custom = custom,
+                    enabled = supportedLoader,
                     onPreset = { value ->
                         fps = value
                         custom = false
@@ -201,6 +203,7 @@ private fun EndfieldRegionSettings(
                 if (custom) {
                     OutlinedTextField(
                         value = customValue,
+                        enabled = supportedLoader,
                         onValueChange = { value ->
                             customValue = value.filter { it in '0'..'9' }.take(3)
                             status = ""
@@ -228,7 +231,7 @@ private fun EndfieldRegionSettings(
                 )
                 NteSwitch(
                     checked = liveFps,
-                    enabled = saved != null && scopeChecked && scopeConfirmed != false && !savingLiveFps,
+                    enabled = supportedLoader && saved != null && scopeChecked && scopeConfirmed != false && !savingLiveFps,
                     onCheckedChange = { enabled ->
                         val connected = service ?: return@NteSwitch
                         savingLiveFps = true
@@ -240,7 +243,7 @@ private fun EndfieldRegionSettings(
                                     }.getOrDefault(false)
                                 }
                                 if (ok) liveFps = enabled
-                                status = if (ok) "" else label("保存失败，请检查 $framework", "Save failed. Check $framework.")
+                                status = if (ok) "" else label("保存失败，请检查 LSPosed", "Save failed. Check LSPosed.")
                             } finally {
                                 savingLiveFps = false
                             }
@@ -263,7 +266,7 @@ private fun EndfieldRegionSettings(
                                 EndfieldResolution.NATIVE -> label("设备原生", "Device native")
                                 else -> value.label
                             }
-                            NteChoiceButton(name, display.resolution == value, Modifier.weight(1f)) {
+                            NteChoiceButton(name, display.resolution == value, Modifier.weight(1f), enabled = supportedLoader) {
                                 resolutionName = value.name
                                 status = ""
                             }
@@ -275,6 +278,7 @@ private fun EndfieldRegionSettings(
         EndfieldDisplaySwitch(
             title = label("反虚化", "Disable near-camera fade"),
             checked = antiDither,
+            enabled = supportedLoader,
             onChange = {
                 antiDither = it
                 status = ""
@@ -284,6 +288,7 @@ private fun EndfieldRegionSettings(
             title = label("PC 端 UI", "PC layout"),
             description = label("开启后部分触屏按钮会隐藏，请准备键鼠", "Some touch buttons are hidden. Have a keyboard and mouse available."),
             checked = desktopUi,
+            enabled = supportedLoader,
             onChange = {
                 desktopUi = it
                 status = ""
@@ -292,6 +297,7 @@ private fun EndfieldRegionSettings(
         EndfieldDisplaySwitch(
             title = label("隐藏 UID", "Hide UID"),
             checked = hideUid,
+            enabled = supportedLoader,
             onChange = {
                 hideUid = it
                 status = ""
@@ -316,14 +322,14 @@ private fun EndfieldRegionSettings(
                         }
                         if (ok) saved = EndfieldSettings(requestedFps, display, liveFps)
                         status = if (ok) label("已保存，游戏加载模块后应用", "Saved. The game applies it when the module is loaded.")
-                            else label("保存失败，请检查 $framework", "Save failed. Check $framework.")
+                            else label("保存失败，请检查 LSPosed", "Save failed. Check LSPosed.")
                     } finally {
                         saving = false
                     }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = scopeChecked && scopeConfirmed != false && saved != null && targetFps != null &&
+            enabled = supportedLoader && scopeChecked && scopeConfirmed != false && saved != null && targetFps != null &&
                 hasChanges && !saving,
         ) {
             Text(label("保存设置", "Save settings"))
@@ -364,7 +370,9 @@ private fun EndfieldRegionSettings(
 }
 
 @Composable
-private fun EndfieldDisplaySwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit, description: String? = null) {
+private fun EndfieldDisplaySwitch(
+    title: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit, description: String? = null,
+) {
     NteCard {
         Row(
             Modifier.fillMaxWidth(),
@@ -377,7 +385,7 @@ private fun EndfieldDisplaySwitch(title: String, checked: Boolean, onChange: (Bo
                     Text(description, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            NteSwitch(checked = checked, onCheckedChange = onChange)
+            NteSwitch(checked = checked, enabled = enabled, onCheckedChange = onChange)
         }
     }
 }

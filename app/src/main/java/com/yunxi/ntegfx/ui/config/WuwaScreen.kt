@@ -88,28 +88,31 @@ internal fun WuwaScreen(app: com.yunxi.ntegfx.ui.AppViewModel, back: () -> Unit)
         mutableStateOf(PresetResolution.fromScale(prefs.getString(resolutionKey, null)))
     }
     val modeKey = if (server == GameServer.CHINA_OFFICIAL) "advanced" else "advanced_$pkg"
-    var advanced by remember(pkg, supported, advancedSupported) {
+    var advancedSelected by remember(pkg, supported, advancedSupported) {
         mutableStateOf(supported && advancedSupported && prefs.getBoolean(modeKey, true))
     }
+    // Keep the saved choice for when LSPosed is available again.
+    val advanced = advancedSelected && !app.vectorDetected
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scoped = app.lsp?.authorized
+    val advancedReady = advanced && app.lspActive
     val tiers = QualityPreset.availableValues()
     val levels = tiers.map { t(it.displayName, listOf("Low", "Medium", "High")[it.ordinal]) }
     val access = vm.access
-    LaunchedEffect(server, vm.busy, advanced, access.isRootAvailable, blocked) {
+    LaunchedEffect(server, vm.busy, advancedReady, access.isRootAvailable, blocked) {
         vm.select(server)
-        if (!blocked && advanced) vm.syncSpecialFeatures(server)
+        if (!blocked && advancedReady) vm.syncSpecialFeatures(server)
     }
     // Read again on return from the game, including a focus change in split screen.
     val focused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(server, lifecycle, focused, advanced, supportsDistance, access.isRootAvailable, blocked, vm.busy) {
-        if (focused && advanced && supportsDistance && access.isRootAvailable && !blocked && !vm.busy) {
+    LaunchedEffect(server, lifecycle, focused, advancedReady, supportsDistance, access.isRootAvailable, blocked, vm.busy) {
+        if (focused && advancedReady && supportsDistance && access.isRootAvailable && !blocked && !vm.busy) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.syncGameChoices(server) }
         }
     }
     val idle = !vm.busy && !vm.refreshing
     val ready = com.yunxi.ntegfx.wuwa.ConfigRepository.PRESETS_AVAILABLE
-    val enabled = idle && if (advanced) access.isRootAvailable && supported else ready && access.isReady
+    val enabled = idle && if (advanced) advancedReady && access.isRootAvailable && supported else ready && access.isReady
     val canClear = idle && access.isReady
     if (showClearDialog) {
         AlertDialog(
@@ -143,11 +146,15 @@ internal fun WuwaScreen(app: com.yunxi.ntegfx.ui.AppViewModel, back: () -> Unit)
             val controls: @Composable () -> Unit = {
                 NteCard(contentPadding = 0.dp, animateSize = false) {
                     if (supported && advancedSupported) {
-                        ConfigurationChoice(app.frameworkName, advanced, idle, access.isRootAvailable, scoped,
+                        ConfigurationChoice(advanced, idle && !app.vectorDetected, access.isRootAvailable, scoped,
                             ready && access.isReady) {
-                            advanced = it
-                            prefs.edit().putBoolean(modeKey, advanced).apply()
+                            advancedSelected = it
+                            prefs.edit().putBoolean(modeKey, it).apply()
                             vm.message = ""
+                        }
+                        if (app.vectorDetected) {
+                            Text(strings.vectorUnsupported, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                     if (!advanced) {
@@ -197,13 +204,13 @@ internal fun WuwaScreen(app: com.yunxi.ntegfx.ui.AppViewModel, back: () -> Unit)
                         VersionGate(gap = dim.cardGap) {
                             if (column == (if (advanced) 0 else count - 1)) controls()
                             if (column == 0) {
-                                if (advanced) WuwaSpecialFeatures(vm, idle, server)
+                                if (advanced) WuwaSpecialFeatures(vm, idle && advancedReady, server)
                                 LockedWuwaControl(t("Mod 素材库", "Mod library"), strings.unsupportedGameVersion) {
                                     WwmiLibraryCard(server, enabled = false, vm = vm)
                                 }
                             }
                             if (advanced) {
-                                WuwaParameters(vm, idle, column, count, expanded, supportsDistance)
+                                WuwaParameters(vm, idle && advancedReady, column, count, expanded, supportsDistance)
                             }
                         }
                     }
@@ -245,7 +252,6 @@ internal fun WuwaScreen(app: com.yunxi.ntegfx.ui.AppViewModel, back: () -> Unit)
 
 @Composable
 internal fun ConfigurationChoice(
-    framework: String,
     advanced: Boolean,
     enabled: Boolean,
     root: Boolean,
@@ -258,7 +264,7 @@ internal fun ConfigurationChoice(
     val extra = LocalNteExtra.current
     val active = if (advanced) root && scoped == true else basicReady
     WuwaChoice(t("配置方案", "Configuration"),
-        listOf(t("Shizuku 或 Root", "Shizuku or Root"), "Root + $framework"),
+        listOf(t("Shizuku 或 Root", "Shizuku or Root"), "Root + LSPosed"),
         if (advanced) 1 else 0, enabled,
         leading = {
             StatusPill(

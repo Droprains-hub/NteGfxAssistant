@@ -24,7 +24,7 @@ import java.security.ProtectionDomain;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-import io.github.libxposed.api.XposedModule;
+import com.yunxi.ntegfx.xposed.LspModule;
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam;
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
 
@@ -35,7 +35,7 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
  * module APK and loaded with an absolute path (System.loadLibrary cannot see it inside a module).
  * The verified 4.0 client uses its managed settings and UI interfaces. Older clients are skipped.</p>
  */
-public final class MainHook extends XposedModule {
+public final class MainHook extends LspModule {
     private static final String TAG = "WuwaHook";
 
     private static final String MODULE_PACKAGE = com.yunxi.ntegfx.BuildConfig.APPLICATION_ID;
@@ -48,12 +48,12 @@ public final class MainHook extends XposedModule {
 
 
     @Override
-    public void onModuleLoaded(ModuleLoadedParam param) {
+    protected void onLspModuleLoaded(ModuleLoadedParam param) {
         Log.i(TAG, "module loaded");
     }
 
     @Override
-    public void onPackageReady(PackageReadyParam param) {
+    protected void onLspPackageReady(PackageReadyParam param) {
         if (param == null || GameServer.fromPackageName(param.getPackageName()) == null) return;
         if (!param.isFirstPackage()) return;
         String target = param.getPackageName();

@@ -105,6 +105,7 @@ object LspControl {
      * Root 回读成功只能证明值落盘，游戏进程的读取结果由帧率心跳确认。
      */
     private fun writeFiles(pkg: String, vararg files: Pair<String, Int>): Boolean {
+        if (!LspActivation.present()) return false
         val command = buildString {
             appendLine("dir=${Shell.quote(dir(pkg))}")
             appendLine("mkdir -p \"\$dir\" && chmod 0777 \"\$dir\" || exit 1")

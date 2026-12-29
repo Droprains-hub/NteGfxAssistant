@@ -1,6 +1,5 @@
 package com.yunxi.ntegfx.core.lsp
 
-import android.content.Context
 import com.yunxi.ntegfx.core.log.Logx
 import com.yunxi.ntegfx.core.root.Shell
 
@@ -61,15 +60,14 @@ object LspStatus {
     }
 
     fun probe(
-        context: Context,
         pkg: String,
         gamePid: Int?,
         heartbeat: String = "azur120.txt",
         defaultTarget: Int = 120,
     ): Snapshot {
-        val lspDir = Shell.run("ls -d /data/adb/lspd /data/adb/modules/zygisk_vector 2>/dev/null", 6_000L).stdout.trim()
-        val managerInstalled = LspActivation.managerPresent(context)
-        val lsposed = lspDir.isNotBlank() || managerInstalled
+        if (!LspActivation.present()) {
+            return Snapshot(lsposedPresent = false, injected = false, heartbeatFresh = false, gamePid = gamePid)
+        }
 
         val text = Shell.run("cat ${heartbeatPath(pkg, heartbeat)} 2>/dev/null", 6_000L).stdout
         val fields = text.lineSequence()
@@ -93,7 +91,7 @@ object LspStatus {
                 "mode=${fields["mode"]} method=${fields["method"]} maxhz=${fields["maxhz"]} hz=${fields["hz"]} error=${fields["error"]} fresh=$fresh",
         )
         return Snapshot(
-            lsposedPresent = lsposed,
+            lsposedPresent = true,
             injected = injected,
             heartbeatFresh = fresh,
             gamePid = gamePid,

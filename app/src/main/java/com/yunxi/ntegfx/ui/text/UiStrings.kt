@@ -41,28 +41,33 @@ class UiStrings(val english: Boolean, val kaomoji: Boolean = false) {
         if (english) "$manager authorized" else "$manager 已授权"
     }
     val rootNotGranted get() = t("未获得 Root 权限", "Root access not granted")
-    fun moduleStatus(manager: String, root: Boolean, framework: String, granted: Boolean?) = when {
-        granted == null -> t(
-            if (root) "$framework 授权待确认" else "Root 未授权，$framework 待确认",
-            if (root) "$framework unverified" else "Root not granted, $framework unverified",
-        )
-        root && granted -> t("$manager＆$framework 已授权", "$manager & $framework authorized")
-        root -> t("$framework 未授权", "$framework not authorized")
-        granted -> t("Root 未授权，$framework 已激活", "Root not granted, $framework active")
-        else -> t("$manager＆$framework 未授权", "$manager & $framework not authorized")
-    }
-    fun moduleServiceMissing(framework: String) = t(
-        "$framework 已授权，设置服务尚未连接。请重新打开助手。",
-        "$framework is authorized. Reopen the assistant to connect to the settings service.",
+    val unsupportedLoader get() = t("不支持当前加载器", "Unsupported loader")
+    val vectorUnsupported get() = t(
+        "不支持 Vector，请使用 LSPosed（LSP）。",
+        "Vector is unsupported. Please use LSPosed (LSP).",
     )
-    fun lspEnableHint(framework: String) = t(
-        "请在 $framework 中启用「鸢梦画质助手」并勾选当前游戏作用域",
-        "Enable the module in $framework and check the current game's scope",
+    fun moduleStatus(manager: String, root: Boolean, granted: Boolean?) = when {
+        granted == null -> t(
+            if (root) "LSPosed 授权待确认" else "Root 未授权，LSPosed 待确认",
+            if (root) "LSPosed unverified" else "Root not granted, LSPosed unverified",
+        )
+        root && granted -> t("$manager＆LSPosed 已授权", "$manager & LSPosed authorized")
+        root -> t("LSPosed 未授权", "LSPosed not authorized")
+        granted -> t("Root 未授权，LSPosed 已激活", "Root not granted, LSPosed active")
+        else -> t("$manager＆LSPosed 未授权", "$manager & LSPosed not authorized")
+    }
+    val moduleServiceMissing get() = t(
+        "LSPosed 已授权，设置服务尚未连接。请重新打开助手。",
+        "LSPosed is authorized. Reopen the assistant to connect to the settings service.",
+    )
+    val lspEnableHint get() = t(
+        "请在 LSPosed 中启用「鸢梦画质助手」并勾选当前游戏作用域",
+        "Enable the module in LSPosed and check the current game's scope",
     )
     val rootGrantHint get() = t("请授予 Root 权限", "Grant Root access")
-    fun rootAndLspHint(framework: String) = t(
-        "请授予 Root 权限，并在 $framework 中启用模块、勾选当前游戏作用域",
-        "Grant Root access, then enable the module in $framework and check the current game's scope",
+    val rootAndLspHint get() = t(
+        "请授予 Root 权限，并在 LSPosed 中启用模块、勾选当前游戏作用域",
+        "Grant Root access, then enable the module in LSPosed and check the current game's scope",
     )
     val rootInstalledNotGranted: (String) -> String = { manager ->
         if (english) "$manager installed, access not granted" else "已安装 $manager，但未授予本应用权限"
@@ -475,7 +480,7 @@ class UiStrings(val english: Boolean, val kaomoji: Boolean = false) {
     val azurLspNativeLoadFailed get() = t("模块加载失败", "Module load failed")
     val azurLspBadValue get() = t("写入失败", "Write rejected (unexpected value)")
 
-    // ---------------------------------------------------------------- 星布谷地帧率（Xposed）
+    // ---------------------------------------------------------------- 星布谷地帧率（LSPosed）
     val petitGroup get() = t("帧率", "Frame rate")
     val petitRegionLabel get() = t("区服", "Server")
     val petitRegionMissing get() = t(
@@ -488,11 +493,11 @@ class UiStrings(val english: Boolean, val kaomoji: Boolean = false) {
     val petitCustom get() = t("自定义", "Custom")
     val petitCustomTitle get() = t("自定义帧率", "Custom frame rate")
     val petitFpsField get() = t("帧率", "FPS")
-    val lspActivated get() = t("Xposed 已激活", "Xposed active")
-    val lspNotActivated get() = t("Xposed 未激活", "Xposed inactive")
+    val lspActivated get() = t("LSPosed 已激活", "LSPosed active")
+    val lspNotActivated get() = t("LSPosed 未激活", "LSPosed inactive")
     val gameTabUnsupported get() = t("当前游戏不支持，请切换为异环", "Not supported; switch to NTE")
     fun petitRegionName(region: PetitRegion): String = if (english) region.labelEn else region.labelZh
-    val petitLspTitle get() = t("Xposed 注入", "Xposed injection")
+    val petitLspTitle get() = t("LSPosed 注入", "LSPosed injection")
     val petitGameNotRunning get() = t("游戏未运行", "Game not running")
     val petitGameRunning get() = t("游戏运行中，请先完全退出游戏", "Game is running; quit it first")
     val petitNoRoot get() = t("请授权Root权限", "Root required")
@@ -502,7 +507,7 @@ class UiStrings(val english: Boolean, val kaomoji: Boolean = false) {
     val petitLspPending get() = t("正在应用", "Applying frame rate cap")
     val petitLspOff get() = t("已关闭", "Off")
     val petitLspNotInjected get() = t("未注入", "Not injected")
-    val petitLspNoFramework get() = t("未检测到 Xposed", "Xposed not found")
+    val petitLspNoFramework get() = t("未检测到 LSPosed", "LSPosed not found")
     val petitLspUnsupportedBuild get() = unsupportedGameVersion
     val petitLspEngineNotReady get() = t("加载中...", "Waiting for engine frame pacing")
     val petitLspNoLib get() = t("未找到游戏库文件", "libunity.so not found")
@@ -512,11 +517,11 @@ class UiStrings(val english: Boolean, val kaomoji: Boolean = false) {
         if (english) "Injected · display max ${hz.toInt()}Hz" else "已注入 · 屏幕最高 ${hz.toInt()}Hz"
     fun petitLspLowCurrentHz(hz: Float): String =
         if (english) "Injected · system at ${hz.toInt()}Hz" else "已注入 · 系统当前 ${hz.toInt()}Hz"
-    val petitLspEnable get() = t("去 Xposed 启用", "Open Xposed")
+    val petitLspEnable get() = t("去 LSPosed 启用", "Open LSPosed")
     val petitLspRecheck get() = t("重新检测", "Recheck")
     val petitLspHintOff get() = t(
-        "开启步骤：安装 Xposed → 在模块列表启用「鸢梦画质助手」→ 作用域勾选「星布谷地」→ 重启游戏。",
-        "Steps: install Xposed, enable this module, scope it to Petit Planet, then restart the game.",
+        "开启步骤：安装 LSPosed → 在模块列表启用「鸢梦画质助手」→ 作用域勾选「星布谷地」→ 重启游戏。",
+        "Steps: install LSPosed, enable this module, scope it to Petit Planet, then restart the game.",
     )
 
     // 60 帧：直接写 PlayerPrefs

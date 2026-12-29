@@ -15,8 +15,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // 发布前同步更新根目录 RELEASE_NOTES.md，正文会显示在切换游戏页。
-        versionCode = 219
-        versionName = "V2.0.3"
+        versionCode = 220
+        versionName = "v2.0.4"
         val body = rootProject.file("RELEASE_NOTES.md").readLines()
             .joinToString("\n") { it.removeSuffix("\\") }
         require(body.substringBefore('\n').isNotBlank() &&

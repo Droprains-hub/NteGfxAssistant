@@ -291,7 +291,7 @@ private fun SilverServerScreen(
             if (!gamePage) {
                 currentServer()
                 Spacer(Modifier.height(16.dp))
-                SilverMenuControls(paths, vm.lsp, ready, vm.checking, busy, ::work) { access, request ->
+                SilverMenuControls(paths, vm.lsp, vm.vectorDetected, ready, vm.checking, busy, ::work) { access, request ->
                     if (SHOW_ADVANCED_GRAPHICS) {
                         fileAccess = access
                         authorize = request
@@ -383,7 +383,7 @@ private fun SilverServerScreen(
                         if (rootChanges.isNotEmpty()) {
                             check(ready && SilverRoot.authorized()) { "请先授予 Root 权限" }
                             if (rootChanges.any { it in graphics }) {
-                                check(LspActivation.active(ctx, paths.pkg)) { "请先在框架管理器中启用模块并勾选白银之城" }
+                                check(LspActivation.active(ctx, paths.pkg)) { "请先在 LSPosed 中启用模块并勾选白银之城" }
                             }
                         }
                         val saved = store.save(before, graphics)
@@ -452,11 +452,11 @@ private fun SilverServerScreen(
 @Composable
 internal fun SilverFrameLimit(
     root: Boolean, busy: Boolean, controls: SilverControls?, storedFps: Int?, issue: String?,
-    selectManual: (Int) -> Unit,
+    restoreOnly: Boolean, selectManual: (Int) -> Unit,
 ) {
     val strings = LocalStrings.current
-    val locked = !root || controls?.frameOptionsEnabled == true
-    var custom by remember(locked) { mutableStateOf(false) }
+    val locked = !root || controls?.frameOptionsEnabled == true || (restoreOnly && (storedFps ?: 0) == 0)
+    var custom by remember(locked, restoreOnly) { mutableStateOf(false) }
     var expanded by remember(locked) { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     val fps = controls?.activeFps(storedFps ?: 0) ?: 0
@@ -477,8 +477,8 @@ internal fun SilverFrameLimit(
         ParamRow(if (strings.english) "Frame rate (Root)" else "帧率设置（Root）", label, enabled,
             expanded && enabled, { expanded = !expanded }, if (root) ({ help = true }) else null, locked = locked) {
             val options = SilverFps.options
-            val labels = options.map { if (it == 0) default else "$it FPS" } +
-                (if (strings.english) "Custom" else "自定义")
+            val labels = if (restoreOnly) listOf(default) else
+                options.map { if (it == 0) default else "$it FPS" } + (if (strings.english) "Custom" else "自定义")
             val selected = if (fps in SilverFps.customRange && fps !in options) options.size else options.indexOf(fps)
             OptionList(labels, selected, enabled) { index ->
                 expanded = false

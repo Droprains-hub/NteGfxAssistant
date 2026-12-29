@@ -14,7 +14,6 @@ import com.yunxi.ntegfx.silver.SilverCamera
 import com.yunxi.ntegfx.silver.SilverControls
 import com.yunxi.ntegfx.silver.SilverMenuConfig
 import com.yunxi.ntegfx.silver.silverStartupCommands
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.io.File
@@ -43,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 启动后按多个时间点重放，因为菜单档位要等引擎初始化完才会覆盖一次。
  * 另由 SilverGameMenu 接入官服的游戏图像页。适配不可用时沿用原有控制台流程。
  */
-class SilverConsoleHook : XposedModule() {
+class SilverConsoleHook : LspModule() {
     private var menu: SilverGameMenu? = null
     private var menuChecked = false
     private var preferences: SharedPreferences? = null
@@ -56,11 +55,11 @@ class SilverConsoleHook : XposedModule() {
         }.onFailure { preferences = null }.getOrDefault(SilverControls.NONE)
     }
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         Log.i(TAG, "module loaded, process=${param.processName}")
     }
 
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         if (!param.isFirstPackage) return
         val region = SilverRegion.ofPackage(param.packageName) ?: return
         if (!started.compareAndSet(false, true)) return

@@ -10,20 +10,19 @@ import com.yunxi.ntegfx.data.GenshinRegion
 import com.yunxi.ntegfx.data.GenshinRenderSettings
 import kotlin.math.roundToInt
 import com.yunxi.ntegfx.data.GenshinEngine
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
 /** 原神引擎层 Hook：仅在已勾选的游戏主进程加载，图像页的趣味控件独立于画质与帧率设置。 */
-class GenshinEngineHook : XposedModule() {
+class GenshinEngineHook : LspModule() {
     private var region: GenshinRegion? = null
     private val startup = GameVersionCheck()
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         region = GenshinRegion.supportedPackage(param.processName)
     }
 
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         val server = region ?: return
         if (!param.isFirstPackage || param.packageName != server.pkg) return
         startup.register(this, server.pkg) { start(server) }

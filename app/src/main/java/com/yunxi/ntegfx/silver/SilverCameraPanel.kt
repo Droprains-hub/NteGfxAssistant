@@ -65,7 +65,7 @@ internal fun SilverCameraPanel(paths: SilverPaths, busy: Boolean, work: (() -> S
         expanded = ""
         work {
             check(SilverRoot.authorized()) { "未获得 Root 授权" }
-            check(LspActivation.active(context, paths.pkg)) { "请先在框架管理器中启用模块并勾选白银之城" }
+            check(LspActivation.active(context, paths.pkg)) { "请先在 LSPosed 中启用模块并勾选白银之城" }
             queueCamera(paths, action)
             scope.launch(Dispatchers.Main) {
                 if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch

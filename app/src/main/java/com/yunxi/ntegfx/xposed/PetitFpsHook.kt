@@ -12,7 +12,6 @@ import android.view.WindowManager
 import com.yunxi.ntegfx.BuildConfig
 import com.yunxi.ntegfx.data.GameVersionRule
 import com.yunxi.ntegfx.data.PetitFpsOptions
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.io.File
@@ -36,13 +35,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 手机端默认 30 帧；关闭注入时模块不再写任何值，把帧率交还给游戏自己的设置
  * （60 帧走 PlayerPrefs 时就是靠游戏自己读设置）。
  */
-class PetitFpsHook : XposedModule() {
+class PetitFpsHook : LspModule() {
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         Log.i(PetitModule.TAG, "module loaded, process=${param.processName}")
     }
 
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         if (param.packageName !in PetitModule.PACKAGES) return
         if (!param.isFirstPackage) return
         if (!started.compareAndSet(false, true)) return
@@ -149,7 +148,7 @@ internal object PetitModule {
         val setResolutionAddr = base + SET_RESOLUTION_OFFSET
 
         // 代码签名是硬门禁：setter 指令里同时编码了 s_TargetFrameRate 的页地址与偏移，
-        // 签名不匹配就说明偏移不能复用，直接写变量可能写坏别的数据，所以只记本地日志。
+        // 签名不匹配就说明偏移不能复用，直接写变量可能写坏别的数据，所以只上报不写。
         if (!verifyBuild(native, base)) {
             heartbeat(
                 app, pkg, null, null, null, maxHz, hz, libSize, null, "none",
@@ -463,9 +462,6 @@ internal object PetitModule {
                 target.writeText(temp.readText())
                 temp.delete()
             }
-            // LspActivation 的兜底心跳：证明模块至少被注入过一次。
-            val module = File(dir, "module.txt")
-            module.writeText("pkg=$pkg\nts=${System.currentTimeMillis()}\n")
         }
     }
 

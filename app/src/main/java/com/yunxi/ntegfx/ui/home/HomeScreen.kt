@@ -150,7 +150,6 @@ private fun AuthorizationCard(vm: AppViewModel) {
     NteCard(onClick = { vm.refresh(requestRoot = true) }) {
         val rootOk = root.granted
         val module = vm.lsp
-        val framework = vm.frameworkName
         val lspOk = vm.lspActive
         // 星布谷地选 60 帧时只静默写 PlayerPrefs，不需要 LSPosed；
         // 其他帧率以及异环/蓝色星原都需要模块。
@@ -160,8 +159,9 @@ private fun AuthorizationCard(vm: AppViewModel) {
         val managerName = if (root.manager == RootManager.NONE) "Root" else root.manager.displayName
         val title = when {
             !needsLsp -> if (rootOk) strings.rootGrantedWith(managerName) else strings.rootNotGranted
+            vm.vectorDetected -> strings.unsupportedLoader
             module == null -> strings.loading
-            else -> strings.moduleStatus(managerName, rootOk, framework, module.authorized)
+            else -> strings.moduleStatus(managerName, rootOk, module.authorized)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusMark(
@@ -188,9 +188,10 @@ private fun AuthorizationCard(vm: AppViewModel) {
                     text = when {
                         authOk -> strings.tapToRecheck
                         !needsLsp -> strings.rootGrantHint
-                        rootOk -> strings.lspEnableHint(framework)
+                        vm.vectorDetected -> strings.vectorUnsupported
+                        rootOk -> strings.lspEnableHint
                         lspOk -> strings.rootGrantHint
-                        else -> strings.rootAndLspHint(framework)
+                        else -> strings.rootAndLspHint
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

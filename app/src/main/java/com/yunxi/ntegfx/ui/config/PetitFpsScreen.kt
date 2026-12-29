@@ -78,12 +78,13 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
     val snapshot = vm.snapshot
     val petit = vm.petit
     val installed = petit.installed || snapshot?.installed == true
+    val supportedLoader = !vm.vectorDetected
 
     val scroll = rememberScrollState()
     val collapse by remember { derivedStateOf { (scroll.value / 340f).coerceIn(0f, 1f) } }
 
     var showServerSheet by remember { mutableStateOf(false) }
-    var showCustom by remember { mutableStateOf(false) }
+    var showCustom by remember(supportedLoader) { mutableStateOf(false) }
 
     LaunchedEffect(vm.channel, vm.petitRegion) {
         while (true) {
@@ -154,6 +155,10 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
 
             Spacer(Modifier.height(dimens.cardGap))
             VersionGate {
+                if (vm.vectorDetected) {
+                    Text(strings.vectorUnsupported, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(dimens.cardGap))
+                }
                 Stagger(0) {
                     NteCard {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -165,6 +170,7 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                             )
                             PetitToggle(
                                 checked = vm.petitFpsEnabled,
+                                enabled = supportedLoader || vm.petitFpsEnabled || vm.petitFps == PetitFpsOptions.DEFAULT,
                                 onCheckedChange = { vm.updatePetitFpsEnabled(it) },
                             )
                         }
@@ -174,6 +180,7 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                                 NteChoiceButton(
                                     label = "$fps",
                                     selected = vm.petitFps == fps,
+                                    enabled = supportedLoader || fps == PetitFpsOptions.DEFAULT,
                                     modifier = Modifier.weight(1f),
                                     height = 42.dp,
                                     onClick = { vm.selectPetitFps(fps) },
@@ -182,6 +189,7 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                             NteChoiceButton(
                                 label = strings.petitCustom,
                                 selected = !PetitFpsOptions.isPreset(vm.petitFps),
+                                enabled = supportedLoader,
                                 modifier = Modifier.weight(1f),
                                 height = 42.dp,
                                 onClick = { showCustom = true },
@@ -203,6 +211,7 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                             )
                             PetitToggle(
                                 checked = vm.petitResolutionBoost,
+                                enabled = supportedLoader || vm.petitResolutionBoost,
                                 onCheckedChange = { vm.setResolutionBoost(it) },
                             )
                         }
@@ -216,7 +225,7 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                                         PetitResolutionOptions.labelZh(target)
                                     },
                                     selected = vm.petitResolutionHeight == target,
-                                    enabled = vm.petitResolutionBoost,
+                                    enabled = supportedLoader && vm.petitResolutionBoost,
                                     modifier = Modifier.weight(1f),
                                     height = 38.dp,
                                     onClick = { vm.selectPetitResolutionHeight(target) },
@@ -280,6 +289,7 @@ fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
 @Composable
 private fun PetitToggle(
     checked: Boolean,
+    enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val track = if (checked) {
@@ -296,10 +306,11 @@ private fun PetitToggle(
     Box(
         modifier = Modifier
             .size(width = 50.dp, height = 30.dp)
+            .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)
             .background(track)
             .border(1.dp, border, CircleShape)
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(2.dp),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
     ) {

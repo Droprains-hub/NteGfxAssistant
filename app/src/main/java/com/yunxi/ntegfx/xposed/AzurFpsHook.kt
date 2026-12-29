@@ -10,7 +10,6 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
 import com.yunxi.ntegfx.BuildConfig
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.io.File
@@ -27,13 +26,13 @@ import kotlin.math.roundToInt
  * `libunity.so + 0x17734AC`：写变量不会经过 `notify/apply`，帧间隔缓存不会更新，
  * 部分设备/场景会表现为「回读 120、实际 60」。
  */
-class AzurFpsHook : XposedModule() {
+class AzurFpsHook : LspModule() {
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         Log.i(AzurModule.TAG, "module loaded, process=${param.processName}")
     }
 
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         if (param.packageName !in AzurModule.PACKAGES) return
         if (!param.isFirstPackage) return
         if (!started.compareAndSet(false, true)) return

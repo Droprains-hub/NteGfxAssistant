@@ -25,26 +25,25 @@ import com.yunxi.ntegfx.data.StarRailRateOverride
 import com.yunxi.ntegfx.data.StarRailRegion
 import com.yunxi.ntegfx.data.StarRailSessionProfile
 import com.yunxi.ntegfx.data.WatermarkTarget
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
 private const val TAG = "NteGfxStarRail"
 
 /** Run only in the selected server's Unity player. No change to PlayerPrefs or game resources. */
-class StarRailGraphicsHook : XposedModule() {
+class StarRailGraphicsHook : LspModule() {
     private var region: StarRailRegion? = null
     private var renderHook: Any? = null
     // Reuse the window listener if a later step fails and registration is retried.
     private var installedDisplay: UnityDisplayRate? = null
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         region = StarRailRegion.supportedPackage(param.processName)
     }
 
-    // Vector may deliver PackageReady again for split APKs. Only a live handle counts.
+    // Split APKs may trigger more than one callback. Only a live handle counts.
     @Synchronized
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         val server = region ?: return
         if (!param.isFirstPackage || param.packageName != server.pkg) return
         if (renderHook != null) return

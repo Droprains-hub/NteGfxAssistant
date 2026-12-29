@@ -904,7 +904,7 @@ public final class ConfigRepository {
             return "画质增强开关写入后校验失败，请重试。";
         }
         if (stderr.contains("WUWA_LSP_DB_MISSING") || stderr.contains("WUWA_LSP_DB_COPY_FAILED")) {
-            return "无法读取模块配置，请在框架管理器中确认本模块已启用并勾选《鸣潮》作用域。";
+            return "无法读取模块配置，请在 LSPosed 中确认本模块已启用并勾选《鸣潮》作用域。";
         }
         String lowerError = stderr.toLowerCase(Locale.ROOT);
         if (lowerError.contains("transport endpoint is not connected")) {

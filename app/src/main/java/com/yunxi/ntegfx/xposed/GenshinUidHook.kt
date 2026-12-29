@@ -13,12 +13,11 @@ import android.os.Looper
 import android.util.Log
 import com.yunxi.ntegfx.data.GenshinCaption
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import java.lang.ref.WeakReference
 
-class GenshinUidHook : XposedModule() {
+class GenshinUidHook : LspModule() {
     private var region: UnityGraphicsRegion? = null
     private var pauseHook: XposedInterface.HookHandle? = null
     private var resumeHook: XposedInterface.HookHandle? = null
@@ -26,12 +25,12 @@ class GenshinUidHook : XposedModule() {
     private var work: Runnable? = null
     private var menuDisplay: GenshinMenuDisplay? = null
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         region = GenshinRegion.supportedPackage(param.processName) ?: StarRailRegion.supportedPackage(param.processName)
     }
 
     @Synchronized
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         val server = region ?: return
         if (!param.isFirstPackage || param.packageName != server.pkg) return
         if (resumeHook != null) return

@@ -217,6 +217,7 @@ fun NteApp(vm: AppViewModel = viewModel()) {    val settings = vm.settings
 @Composable
 private fun GlobalPrompts(vm: AppViewModel, showingGamePicker: Boolean) {
     val strings = LocalStrings.current
+    var loaderNoticeDismissed by rememberSaveable { mutableStateOf(false) }
     if (showingGamePicker && vm.releaseNotesPending) {
         PromoDialog(
             icon = Icons.Filled.Info,
@@ -229,11 +230,25 @@ private fun GlobalPrompts(vm: AppViewModel, showingGamePicker: Boolean) {
         ) {
             Text(BuildConfig.RELEASE_NOTES.substringAfter('\n'), style = MaterialTheme.typography.bodyMedium)
         }
+        return
+    }
+    if (vm.vectorDetected && !loaderNoticeDismissed) {
+        PromoDialog(
+            icon = Icons.Filled.Info,
+            title = strings.unsupportedLoader,
+            subtitle = null,
+            primaryText = strings.gotIt,
+            onPrimary = { loaderNoticeDismissed = true },
+            dismissible = true,
+            onDismiss = { loaderNoticeDismissed = true },
+        ) {
+            androidx.compose.material3.Text(strings.vectorUnsupported, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 
 /**
- * 本地版本说明弹窗。
+ * 本地版本说明与框架兼容性提示。
  * 替代 Material 默认 AlertDialog，避免长标题挤压正文、按钮散落两角。
  * 入场/退场动画由 [NteAnimatedDialog] 统一驱动，所有关闭路径先播退场再执行动作。
  */
@@ -330,7 +345,7 @@ private fun MainScaffold(vm: AppViewModel) {
     val showingGamePicker = !vm.hasSelectedGame || switchingGame
     GlobalPrompts(vm, showingGamePicker)
     LaunchedEffect(lifecycle, vm.activePackage, vm.hasSelectedGame) {
-        if (vm.hasSelectedGame) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             XposedServices.bound.collect { vm.refreshLsp() }
         }
     }

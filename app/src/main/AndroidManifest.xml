@@ -34,7 +34,6 @@
         <package android:name="gg.com.jimi.azurpromilia" />
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="org.lsposed.manager" />
-        <package android:name="org.matrix.vector.manager" />
         <package android:name="tw.com.iwplay.nte" />
     </queries>
 

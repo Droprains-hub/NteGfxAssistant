@@ -15,6 +15,7 @@ import com.yunxi.ntegfx.core.lsp.LspActivation
 import com.yunxi.ntegfx.core.lsp.readModuleSettings
 import io.github.libxposed.service.XposedService
 import com.yunxi.ntegfx.data.SilverRegion
+import com.yunxi.ntegfx.ui.LocalStrings
 import com.yunxi.ntegfx.ui.components.ConfigColumns
 import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import kotlinx.coroutines.Dispatchers
@@ -44,28 +45,29 @@ internal fun SilverMenuRootSync(root: Boolean, checking: Boolean, service: Xpose
 /** Keep the in-game selections separate from the assistant's manual frame cap. */
 @Composable
 internal fun SilverMenuControls(
-    paths: SilverPaths, module: LspActivation.State?, root: Boolean, checking: Boolean, busy: Boolean, work: (() -> String) -> Unit,
+    paths: SilverPaths, module: LspActivation.State?, vectorDetected: Boolean,
+    root: Boolean, checking: Boolean, busy: Boolean, work: (() -> String) -> Unit,
     onAccess: (DisplayAccess?, () -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val service = module?.service
-    val framework = module?.label ?: "Xposed"
+    val strings = LocalStrings.current
     var revoked by remember(root, checking) { mutableStateOf(false) }
     val authorized = root && !revoked && !checking
     val locked = !checking && !authorized
     val explainRoot: () -> Unit = {
         Toast.makeText(context, SilverMenuConfig.ROOT_REQUIRED, Toast.LENGTH_SHORT).show()
     }
-    val supportsMenu = paths.region == SilverRegion.OFFICIAL
+    val supportsMenu = paths.region == SilverRegion.OFFICIAL && !vectorDetected
     var frameFile by remember(paths, authorized) { mutableStateOf<Result<String?>?>(null) }
     val storedFps = remember(frameFile) {
         frameFile?.map { SilverFps.current(it.orEmpty()) }?.getOrNull()
     }
-    var controls by remember(service, paths.pkg, authorized) { mutableStateOf<SilverControls?>(null) }
-    var hint by remember(service, paths.pkg) { mutableStateOf("") }
-    LaunchedEffect(lifecycle, module, paths.pkg, authorized, busy) {
+    var controls by remember(service, paths.pkg, authorized, supportsMenu) { mutableStateOf<SilverControls?>(null) }
+    var hint by remember(service, paths.pkg, supportsMenu) { mutableStateOf("") }
+    LaunchedEffect(lifecycle, module, paths.pkg, authorized, busy, supportsMenu) {
         if (!authorized || busy) return@LaunchedEffect
         val current = service
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -77,8 +79,8 @@ internal fun SilverMenuControls(
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     check(current != null) {
-                        if (module?.active == true) "$framework 已授权，设置服务尚未连接。请重新打开助手。"
-                        else "请在 $framework 中启用助手并勾选白银之城。"
+                        if (module?.active == true) strings.moduleServiceMissing
+                        else "请在 LSPosed 中启用助手并勾选白银之城。"
                     }
                     readModuleSettings {
                         val prefs = current.getRemotePreferences(SilverMenuConfig.GROUP)
@@ -89,9 +91,9 @@ internal fun SilverMenuControls(
             controls = result.getOrNull()
             hint = when {
                 result.isFailure -> (result.exceptionOrNull() as? IllegalStateException)?.message
-                    ?: "无法读取游戏菜单选项，请检查 $framework 连接。"
+                    ?: "无法读取游戏菜单选项，请检查 LSPosed 连接。"
                 module?.active == true -> "开启后，可在游戏的「设置 → 图像」中选择对应选项。"
-                else -> "请在 $framework 作用域中勾选白银之城，重新启动游戏。"
+                else -> "请在 LSPosed 作用域中勾选白银之城，重新启动游戏。"
             }
         }
     }
@@ -119,7 +121,7 @@ internal fun SilverMenuControls(
                     prefs.edit().putBoolean(SilverMenuConfig.ROOT_GRANTED, false).commit()
                     return@work ""
                 }
-                check(after.save(prefs)) { "保存失败，请检查 $framework 连接" }
+                check(after.save(prefs)) { "保存失败，请检查 LSPosed 连接" }
                 controls = after
                 ""
             }
@@ -136,11 +138,12 @@ internal fun SilverMenuControls(
             control("禁用跑图锁帧", SilverMenuConfig.RUNNING_FPS)
         }
     }
-    if (authorized && hint.isNotEmpty()) Text(
-        hint, Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
+    if (vectorDetected || (authorized && hint.isNotEmpty())) Text(
+        if (vectorDetected) strings.vectorUnsupported else hint, Modifier.padding(top = 12.dp, start = 4.dp, end = 4.dp),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    SilverFrameLimit(authorized, busy, controls, storedFps, frameFile?.exceptionOrNull()?.message) { fps ->
+    SilverFrameLimit(authorized, busy, controls, storedFps, frameFile?.exceptionOrNull()?.message, restoreOnly = vectorDetected) { fps ->
+        if (vectorDetected && fps != 0) return@SilverFrameLimit
         val file = frameFile?.takeIf { it.isSuccess } ?: return@SilverFrameLimit
         work {
             check(SilverRoot.authorized()) { "未获得 Root 授权" }
@@ -148,12 +151,12 @@ internal fun SilverMenuControls(
             val before = prefs?.let { SilverControls.read(it, authorized) }
             if (before?.frameOptionsEnabled == true) return@work ""
             if (fps != 0) check(LspActivation.active(context, paths.pkg)) {
-                "请先在框架管理器中启用模块并勾选白银之城"
+                "请先在 LSPosed 中启用模块并勾选白银之城"
             }
             val updated = paths.writeFps(file.getOrThrow(), fps)
             if (prefs != null && before != null) {
                 val after = before.selectManual(fps)
-                check(after.save(prefs)) { "保存失败，请检查 $framework 连接" }
+                check(after.save(prefs)) { "保存失败，请检查 LSPosed 连接" }
                 controls = after
             }
             frameFile = Result.success(updated)

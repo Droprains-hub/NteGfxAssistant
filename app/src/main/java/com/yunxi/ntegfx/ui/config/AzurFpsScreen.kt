@@ -72,13 +72,14 @@ fun AzurConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
     val snapshot = vm.snapshot
     val azur = vm.azur
     val installed = snapshot?.installed == true
+    val supportedLoader = !vm.vectorDetected
 
     val scroll = rememberScrollState()
     val collapse by remember { derivedStateOf { (scroll.value / 340f).coerceIn(0f, 1f) } }
 
     var showServerSheet by remember { mutableStateOf(false) }
     val custom = !AzurFpsOptions.isPreset(vm.azurFps)
-    var showCustomFps by remember(vm.currentPkg, vm.azurFpsEnabled) { mutableStateOf(false) }
+    var showCustomFps by remember(vm.currentPkg, vm.azurFpsEnabled, supportedLoader) { mutableStateOf(false) }
 
     // 进页面先拉一次，之后每 5 秒刷新游戏进程 / 注入心跳。
     LaunchedEffect(vm.channel) {
@@ -142,6 +143,10 @@ fun AzurConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                 }
             }
 
+            if (vm.vectorDetected) {
+                Spacer(Modifier.height(dimens.cardGap))
+                Text(strings.vectorUnsupported, style = MaterialTheme.typography.bodyMedium)
+            }
             Spacer(Modifier.height(dimens.cardGap))
             Stagger(0) {
                 NteCard {
@@ -162,7 +167,7 @@ fun AzurConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                         NteSwitch(
                             checked = vm.azurFpsEnabled,
                             onCheckedChange = { vm.applyAzurFpsEnabled(it) },
-                            enabled = installed && azur.rootGranted,
+                            enabled = supportedLoader && installed && azur.rootGranted,
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -170,7 +175,7 @@ fun AzurConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                         presets = AzurFpsOptions.values,
                         current = vm.azurFps,
                         custom = custom,
-                        enabled = vm.azurFpsEnabled,
+                        enabled = supportedLoader && vm.azurFpsEnabled,
                         onPreset = vm::selectAzurFps,
                         onCustom = { showCustomFps = true },
                     )
@@ -193,7 +198,7 @@ fun AzurConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                         NteSwitch(
                             checked = vm.azurResolutionBoost,
                             onCheckedChange = { vm.setAzurResolutionEnabled(it) },
-                            enabled = installed && azur.rootGranted,
+                            enabled = supportedLoader && installed && azur.rootGranted,
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -206,6 +211,7 @@ fun AzurConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
                                     strings.azurResolutionTier(height)
                                 },
                                 selected = vm.azurResolutionHeight == height,
+                                enabled = supportedLoader,
                                 modifier = Modifier.weight(1f),
                                 height = 42.dp,
                                 onClick = { vm.selectAzurResolutionHeight(height) },

@@ -12,21 +12,20 @@ import com.yunxi.ntegfx.data.ZenlessRegion
 import com.yunxi.ntegfx.data.ZenlessSettings
 import kotlin.math.roundToInt
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
 /** Zenless CN has a separate Unity engine and must never enter the Genshin resource writer. */
-class ZenlessGraphicsHook : XposedModule() {
+class ZenlessGraphicsHook : LspModule() {
     private var mainProcess = false
     private val startup = GameVersionCheck()
     private var renderHook: XposedInterface.HookHandle? = null
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         mainProcess = param.processName == ZenlessRegion.pkg
     }
 
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         if (!mainProcess || !param.isFirstPackage || param.packageName != ZenlessRegion.pkg) return
         val loader = param.classLoader
         startup.register(this, ZenlessRegion.pkg) { app ->

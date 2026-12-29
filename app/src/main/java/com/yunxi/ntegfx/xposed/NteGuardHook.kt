@@ -1,6 +1,5 @@
 package com.yunxi.ntegfx.xposed
 
-import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 
@@ -9,16 +8,16 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
  *
  * 在应用 onCreate 前核对客户端版本，再启动游戏功能。
  */
-class NteGuardHook : XposedModule() {
+class NteGuardHook : LspModule() {
     private val startup = GameVersionCheck()
     private var processName: String? = null
 
-    override fun onModuleLoaded(param: ModuleLoadedParam) {
+    override fun onLspModuleLoaded(param: ModuleLoadedParam) {
         processName = param.processName
         NteGuard.log("module loaded, process=${param.processName}")
     }
 
-    override fun onPackageReady(param: PackageReadyParam) {
+    override fun onLspPackageReady(param: PackageReadyParam) {
         if (param.packageName !in NteGuard.PACKAGES) return
         if (!param.isFirstPackage || param.packageName != processName) return
         startup.register(this, param.packageName, NteGuard::run)
