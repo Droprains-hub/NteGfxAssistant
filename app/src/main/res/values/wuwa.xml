@@ -1,0 +1,26 @@
+<resources>
+    <string name="wuwa_param_color_max">高光</string>
+    <string name="wuwa_param_color_min">暗部</string>
+    <string name="wuwa_param_far_render">远景渲染（实验中未开放）</string>
+    <string name="wuwa_param_foliage_density">植被密度（实验中未开放）</string>
+    <string name="wuwa_param_frame_interpolation">强制启用插帧（实验）</string>
+    <string name="wuwa_param_group_advanced">高级设置参数</string>
+    <string name="wuwa_param_group_memory">内存与纹理</string>
+    <string name="wuwa_param_group_performance">渲染与性能</string>
+    <string name="wuwa_param_group_picture">画面风格</string>
+    <string name="wuwa_param_reflection_quality">反射质量</string>
+    <string name="wuwa_param_render_precision">渲染精度</string>
+    <string name="wuwa_param_shadow_distance">阴影距离（实验中未开放）</string>
+    <string name="wuwa_param_shadow_quality">阴影质量（实验中未开放）</string>
+    <string name="wuwa_param_sharpen">锐化</string>
+    <string name="wuwa_param_terrain_reflection">地形反射</string>
+    <string name="wuwa_param_combined_reflection">综合反射质量</string>
+    <string name="wuwa_param_static_mesh_detail">静态模型精度增强</string>
+    <string name="wuwa_param_distant_textures">远景贴图质量增强</string>
+    <string name="wuwa_param_vegetation_detail">植被模型精度增强</string>
+    <string name="wuwa_param_mesh_pool">模型缓存容量增强</string>
+    <string name="wuwa_param_texture_pool">纹理缓存容量增强</string>
+    <string name="wuwa_param_view_distance">视野距离</string>
+    <string name="wuwa_param_render_distance">渲染距离增强</string>
+    <string name="wuwa_param_vulkan">强制启用Vulkan（实验）</string>
+</resources>

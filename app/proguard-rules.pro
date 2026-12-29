@@ -14,4 +14,11 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
+# JNI 入口名固定为 Java_com_yunxi_ntegfx_wuwa_UidNative_start。
+-keep class com.yunxi.ntegfx.wuwa.UidNative { *; }
 -dontwarn io.github.libxposed.**
+
+-keep class com.yunxi.ntegfx.wuwa.ShellUserService { *; }
+-keepclassmembers class rikka.shizuku.Shizuku {
+    private static rikka.shizuku.ShizukuRemoteProcess newProcess(java.lang.String[], java.lang.String[], java.lang.String);
+}

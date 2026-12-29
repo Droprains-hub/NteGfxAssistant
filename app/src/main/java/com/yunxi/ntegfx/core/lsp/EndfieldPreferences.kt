@@ -1,40 +1,23 @@
 package com.yunxi.ntegfx.core.lsp
 
 import com.yunxi.ntegfx.data.EndfieldGraphics
+import com.yunxi.ntegfx.data.EndfieldDisplayOptions
 import com.yunxi.ntegfx.data.EndfieldOverlayPalette
-import com.yunxi.ntegfx.data.EndfieldResolution
 import com.yunxi.ntegfx.data.EndfieldRegion
 import io.github.libxposed.service.XposedService
-import io.github.libxposed.service.XposedServiceHelper
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
 internal data class EndfieldSettings(
     val fps: Int,
-    val resolution: EndfieldResolution,
+    val display: EndfieldDisplayOptions,
     val liveFps: Boolean,
 )
 
-internal object EndfieldPreferences : XposedServiceHelper.OnServiceListener {
-    private val connected = MutableStateFlow<XposedService?>(null)
-    val service = connected.asStateFlow()
-
-    fun register() = XposedServiceHelper.registerListener(this)
-
-    override fun onServiceBind(service: XposedService) {
-        connected.value = service
-    }
-
-    override fun onServiceDied(service: XposedService) {
-        connected.update { if (it === service) null else it }
-    }
-
+internal object EndfieldPreferences {
     fun read(service: XposedService, region: EndfieldRegion): EndfieldSettings {
         val values = service.getRemotePreferences(region.preferencesGroup).all
         return EndfieldSettings(
             fps = EndfieldGraphics.readFps(values[EndfieldGraphics.FPS] as? Int),
-            resolution = EndfieldResolution.read(values[EndfieldGraphics.RESOLUTION] as? String),
+            display = EndfieldDisplayOptions.read(values),
             liveFps = values[EndfieldGraphics.LIVE_FPS] == true,
         )
     }
@@ -50,9 +33,12 @@ internal object EndfieldPreferences : XposedServiceHelper.OnServiceListener {
             .commit()
 
     fun save(
-        service: XposedService, region: EndfieldRegion, fps: Int, resolution: EndfieldResolution,
+        service: XposedService, region: EndfieldRegion, fps: Int, display: EndfieldDisplayOptions,
     ): Boolean = service.getRemotePreferences(region.preferencesGroup).edit()
             .putInt(EndfieldGraphics.FPS, fps)
-            .putString(EndfieldGraphics.RESOLUTION, resolution.name)
+            .putString(EndfieldGraphics.RESOLUTION, display.resolution.name)
+            .putBoolean(EndfieldGraphics.ANTI_DITHER, display.antiDither)
+            .putBoolean(EndfieldGraphics.DESKTOP_UI, display.desktopUi)
+            .putBoolean(EndfieldGraphics.HIDE_UID, display.hideUid)
             .commit()
 }

@@ -2,126 +2,117 @@ package com.yunxi.ntegfx.core.lsp
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.os.Process
 import com.yunxi.ntegfx.core.log.Logx
 import com.yunxi.ntegfx.core.root.Shell
+import io.github.libxposed.service.XposedService
 import java.io.File
+import java.nio.file.Files
 
-/**
- * LSPosed 是否已经真正接管本模块。
- *
- * 不同设备/不同 LSPosed 版本的落盘位置不一样，按可靠性从高到低探测：
- *  1. LSPosed 的 `modules_config.db`：`modules_state.enabled` + `scope` 表同时满足
- *     「模块启用」和「作用域包含目标包」，这是 manager 自己用的数据，最准确；
- *  2. 模块在游戏进程里写的 `files/ntegfx/module.txt` 心跳：模块至少被注入过一次，
- *     适合数据库路径不同、旧版 LSPosed 或非 Zygisk 版兜底；
- *  3. `/data/adb/lspd` 或 LSPosed Manager 只用于判断「装没装 LSPosed」，不能单独算已授权。
- *
- * 数据库是 root 600，App 自己读不了，所以先 root `cat` 到 cache 再用 SQLite 打开。
- * WAL 文件也要一起复制，否则刚改完的 enabled/scope 可能还没落进主库。
- */
-object LspActivation {
-
-    private val DB_CANDIDATES = listOf(
-        "/data/adb/lspd/config/modules_config.db",
-        "/data/adb/modules/zygisk_lsposed/config/modules_config.db",
-        "/data/adb/modules/lsposed/config/modules_config.db",
-        "/data/adb/modules/riru_lsposed/config/modules_config.db",
-    )
+/** libxposed is authoritative. Both frameworks can use the same /data/adb/lspd directory. */
+internal object LspActivation {
+    private val modules = listOf("zygisk_vector", "zygisk_lsposed", "lsposed", "riru_lsposed")
+    private val databases = (listOf("/data/adb/lspd") + modules.map { "/data/adb/modules/$it" })
+        .map { "$it/config/modules_config.db" }
 
     data class State(
-        val installed: Boolean = false,
-        val enabled: Boolean = false,
-        val scoped: Boolean = false,
-        val injected: Boolean = false,
-        val viaDb: Boolean = false,
+        val framework: XposedFramework? = null,
+        val authorized: Boolean? = null,
+        val service: XposedService? = null,
     ) {
-        val active: Boolean
-            get() = if (viaDb) installed && enabled && scoped else installed && injected
+        val label get() = framework?.title ?: "Xposed"
+        val active get() = authorized == true
     }
+
+    internal fun managerPresent(context: Context) =
+        XposedServices.bound.value.isNotEmpty() || XposedFramework.entries.any { framework ->
+            runCatching { context.packageManager.getPackageInfo(framework.manager, 0) }.isSuccess
+        }
 
     fun active(context: Context, pkg: String): Boolean =
-        runCatching { detect(context, pkg).active }.getOrDefault(false)
+        runCatching { detect(context, pkg, root = true).active }.getOrDefault(false)
 
-    fun detect(context: Context, pkg: String): State {
-        val lspdPresent = Shell.runPlain("ls -d /data/adb/lspd 2>/dev/null", 4_000L)
-            .stdout.trim().isNotBlank()
-        val managerPresent = runCatching {
-            context.packageManager.getPackageInfo("org.lsposed.manager", 0)
-        }.isSuccess
-        val injected = heartbeat(pkg)
+    fun detect(context: Context, pkg: String, root: Boolean): State {
+        val live = XposedServices.query(pkg)
+        val state = State(XposedFramework.fromName(live?.name), live?.scoped, live?.service)
+        if (state.authorized != null || !root) return state
 
-        val dbPath = DB_CANDIDATES.firstOrNull { path ->
-            Shell.runPlain("test -f $path && echo ok", 3_000L).stdout.contains("ok")
-        }
-
-        if (dbPath != null) {
-            readDb(context, dbPath, pkg)?.let { state ->
-                Logx.d(
-                    Logx.Module.ROOT,
-                    "LSP 授权探测",
-                    "db=$dbPath enabled=${state.enabled} scoped=${state.scoped} injected=$injected",
-                )
-                return state.copy(injected = injected)
+        // Never identify a running framework by a manager APK, shared path or database schema.
+        val probe = Shell.runPlain(buildString {
+            for (id in modules) {
+                val dir = "/data/adb/modules/$id"
+                appendLine("if [ -f $dir/module.prop ]; then")
+                appendLine("  if [ -e $dir/disable ] || [ -e $dir/remove ]; then echo disabled; else grep -m1 '^id=' $dir/module.prop; fi")
+                appendLine("fi")
             }
+            for (db in databases) appendLine("if [ -f $db ]; then echo $db; fi")
+        }, 4_000L)
+        if (!probe.ok) return state
+        val lines = probe.stdout.lines()
+        val installed = lines.filter { it.startsWith("id=") }
+            .mapNotNull { XposedFramework.fromModule(it.substringAfter('=').trim()) }.distinct()
+        // Uninstalling a framework can leave its shared database in place.
+        if (live == null && installed.isEmpty()) {
+            return if ("disabled" in lines) State(authorized = false) else state
         }
-
-        val installed = lspdPresent || managerPresent || dbPath != null
-        Logx.d(
-            Logx.Module.ROOT,
-            "LSP 授权探测（心跳兜底）",
-            "installed=$installed injected=$injected db=${dbPath ?: "none"}",
-        )
-        return State(installed = installed, injected = injected)
+        if (installed.size > 1 || (live != null && installed.isNotEmpty() && state.framework !in installed)) {
+            return state
+        }
+        val framework = if (live == null) installed.singleOrNull() else state.framework
+        val user = Process.myUid() / 100_000
+        val db = databases.firstOrNull { it in lines }
+        val granted = db?.let { readDb(context, it, pkg, user) }
+            ?: if (live == null && framework != null && heartbeat(pkg, user)) true else null
+        return state.copy(framework = framework, authorized = granted)
     }
 
-    /** 复制数据库（含 WAL/SHM）到 cache 后查询；失败返回 null 交给心跳兜底。 */
-    @Synchronized
-    private fun readDb(context: Context, dbPath: String, pkg: String): State? {
-        val dir = File(context.cacheDir, "lsp_probe")
-        return runCatching {
-            dir.deleteRecursively()
-            dir.mkdirs()
+    /** Snapshot the database and WAL in private storage. SQLite rebuilds the shared-memory index. */
+    private fun readDb(context: Context, path: String, pkg: String, user: Int): Boolean? = runCatching {
+        val dir = Files.createTempDirectory(context.cacheDir.toPath(), "lsp-probe-").toFile()
+        try {
             val main = File(dir, "modules_config.db")
-            val copy = Shell.runToFile("cat $dbPath", main, 8_000L)
-            if (!copy.ok || main.length() == 0L) return@runCatching null
-            Shell.runToFile("cat $dbPath-wal 2>/dev/null", File(dir, "modules_config.db-wal"), 8_000L)
-            Shell.runToFile("cat $dbPath-shm 2>/dev/null", File(dir, "modules_config.db-shm"), 8_000L)
-
-            val db = SQLiteDatabase.openDatabase(main.path, null, SQLiteDatabase.OPEN_READWRITE)
-            try {
-                var enabled = false
-                db.rawQuery(
-                    "select enabled from modules_state where module_pkg_name=? and user_id=0",
-                    arrayOf(context.packageName),
-                ).use { c ->
-                    if (c.moveToFirst()) enabled = c.getInt(0) != 0
-                }
-                var scoped = false
-                db.rawQuery(
-                    "select 1 from scope where module_pkg_name=? and app_pkg_name=? and user_id=0 limit 1",
-                    arrayOf(context.packageName, pkg),
-                ).use { c -> scoped = c.moveToFirst() }
-                State(
-                    installed = true,
-                    enabled = enabled,
-                    scoped = scoped,
-                    injected = false,
-                    viaDb = true,
-                )
-            } finally {
-                db.close()
+            for (suffix in listOf("", "-wal")) {
+                val source = Shell.quote(path + suffix)
+                val file = File(dir, main.name + suffix)
+                val copy = Shell.runToFile("if [ -f $source ]; then cat $source; fi", file, 4_000L)
+                if (!copy.ok) return@runCatching null
+                if (file.length() == 0L) file.delete()
             }
-        }.onFailure {
-            Logx.w(Logx.Module.ROOT, "LSP 数据库读取失败", it.message ?: it.javaClass.simpleName)
-        }.getOrNull().also { runCatching { dir.deleteRecursively() } }
-    }
+            if (!main.isFile) return@runCatching null
+            SQLiteDatabase.openDatabase(main.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+                val perUser = db.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='modules_state'", null,
+                ).use { it.moveToFirst() }
+                val args = arrayOf(context.packageName, pkg, user.toString())
+                db.rawQuery(if (perUser) PER_USER_SCOPE else MODULE_SCOPE, args).use { it.moveToFirst() }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }.onFailure {
+        Logx.w(Logx.Module.ROOT, "Xposed 数据库读取失败", it.message ?: it.javaClass.simpleName)
+    }.getOrNull()
 
-    /** 模块在游戏进程里写的心跳；只作为数据库读不到时的兜底。 */
-    private fun heartbeat(pkg: String): Boolean {
-        val text = Shell.run(
-            "cat /data/user/0/$pkg/files/ntegfx/module.txt 2>/dev/null",
-            5_000L,
-        ).stdout
-        return text.lineSequence().any { it.trim() == "pkg=$pkg" }
+    // LSPosed 2.x stores enablement per user. Vector joins the module and scope through mid.
+    private const val PER_USER_SCOPE = """
+        SELECT 1 FROM modules_state m JOIN scope s
+        ON s.module_pkg_name=m.module_pkg_name AND s.user_id=m.user_id
+        WHERE m.enabled!=0 AND m.module_pkg_name=? AND s.app_pkg_name=? AND s.user_id=? LIMIT 1
+    """
+    private const val MODULE_SCOPE = """
+        SELECT 1 FROM modules m JOIN scope s ON s.mid=m.mid
+        WHERE m.enabled!=0 AND m.module_pkg_name=? AND s.app_pkg_name=? AND s.user_id=? LIMIT 1
+    """
+
+    private fun heartbeat(pkg: String, user: Int): Boolean {
+        val path = Shell.quote("/data/user/$user/$pkg/files/ntegfx/module.txt")
+        val result = Shell.run("cat $path 2>/dev/null && pidof ${Shell.quote(pkg)}", 4_000L)
+        if (!result.ok) return false
+        val lines = result.stdout.trim().lines()
+        if ("pkg=$pkg" !in lines) return false
+        val pid = lines.firstOrNull { it.startsWith("pid=") }?.substringAfter('=')
+        if (pid != null) return pid in lines.last().split(' ')
+        val time = lines.firstOrNull { it.startsWith("ts=") }?.substringAfter('=')?.toLongOrNull()
+        return time != null && System.currentTimeMillis() - time in 0..8_000L
     }
 }

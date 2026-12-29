@@ -41,7 +41,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +91,7 @@ fun NteCard(
     onClick: (() -> Unit)? = null,
     contentPadding: Dp = LocalNteDimens.current.cardPadding,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    animateSize: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dimens = LocalNteDimens.current
@@ -99,13 +100,13 @@ fun NteCard(
     val glass = features.glass
 
     val fill: Brush = if (glass) {
-        // 极光的卡片自带 alpha（玻璃层），这里只叠一层朝向光方向的微渐变，
-        // 不能再 copy(alpha=…)，否则会把玻璃改成实心色块
+        // 透明度只用于玻璃卡片，弹窗和菜单仍使用不透明的表面色。
+        val colors = MaterialTheme.colorScheme
+        val high = colors.surfaceContainerHigh
+        val low = colors.surfaceContainer
         Brush.linearGradient(
-            listOf(
-                MaterialTheme.colorScheme.surfaceContainerHigh,
-                MaterialTheme.colorScheme.surfaceContainer,
-            ),
+            if (low.alpha == 1f) listOf(high.copy(alpha = 0.92f), low.copy(alpha = 0.84f))
+            else listOf(high, low),
         )
     } else {
         SolidColor(containerColor)
@@ -127,7 +128,7 @@ fun NteCard(
                 },
             )
             .clip(shape)
-            .animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f))
+            .then(if (animateSize) Modifier.animateContentSize(animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)) else Modifier)
             .background(fill)
             .pressScale(onClick = onClick)
             .then(
@@ -625,10 +626,8 @@ fun PrimaryActionButton(
     }
     val contentColor = if (!active) {
         MaterialTheme.colorScheme.onSurfaceVariant
-    } else if (style == ThemeStyle.MD3) {
-        MaterialTheme.colorScheme.onPrimary
     } else {
-        Color.White
+        MaterialTheme.colorScheme.onPrimary
     }
 
     Box(
@@ -778,6 +777,7 @@ fun NteChoiceButton(
     modifier: Modifier = Modifier,
     height: Dp = 46.dp,
     enabled: Boolean = true,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val bg by androidx.compose.animation.animateColorAsState(
@@ -792,9 +792,7 @@ fun NteChoiceButton(
     val fg by androidx.compose.animation.animateColorAsState(
         targetValue = when {
             !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-            selected -> {
-                if (LocalNteStyle.current == ThemeStyle.MD3) MaterialTheme.colorScheme.onPrimary else Color.White
-            }
+            selected -> MaterialTheme.colorScheme.onPrimary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
         animationSpec = tween(240),
@@ -812,13 +810,13 @@ fun NteChoiceButton(
                     Modifier
                 },
             )
-            .pressScale(scaleDown = 0.95f, onClick = { if (enabled) onClick() })
-            .padding(horizontal = 8.dp),
+            .pressScale(enabled = enabled, scaleDown = 0.95f, onClick = onClick)
+            .padding(horizontal = if (compact) 3.dp else 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AnimatedVisibility(
-                visible = selected,
+                visible = selected && !compact,
                 enter = fadeIn(tween(200)) + scaleIn(tween(240), initialScale = 0.4f),
                 exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.4f),
             ) {

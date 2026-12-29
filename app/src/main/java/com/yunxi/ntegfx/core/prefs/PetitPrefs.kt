@@ -1,5 +1,6 @@
 package com.yunxi.ntegfx.core.prefs
 
+import com.yunxi.ntegfx.data.GameVersionNotice
 import android.content.Context
 import com.yunxi.ntegfx.core.root.RootFileOperator
 import com.yunxi.ntegfx.core.root.Shell
@@ -90,11 +91,11 @@ class PetitPrefs(private val context: Context) {
         val raw = readRaw(pkg) ?: return PetitWriteResult(false, "读取设置文件失败")
         if (!raw.exists) return PetitWriteResult(false, "未找到设置文件，请先启动一次游戏")
         val blob = findBlob(raw.content)
-            ?: return PetitWriteResult(false, "设置表里没有 SaveDataItems，游戏版本可能不匹配")
+            ?: return PetitWriteResult(false, GameVersionNotice.ZH)
 
         if (key20Value(blob.decoded) == target) return PetitWriteResult(true, "已写入", fps)
         val updatedJson = modifyKey20(blob.decoded, target)
-            ?: return PetitWriteResult(false, "保存设置表结构异常，未写入")
+            ?: return PetitWriteResult(false, "数据结构异常，设置失败")
         val updatedXml = replaceBlob(raw.content, blob, encodePercent(updatedJson))
 
         val backup = backupFile(pkg)
@@ -112,7 +113,7 @@ class PetitPrefs(private val context: Context) {
         val verify = state(pkg)
         return when {
             verify.rawValue == target -> PetitWriteResult(true, "已写入", fps)
-            else -> PetitWriteResult(false, "写入后校验失败（当前 ${verify.fps ?: "未知"} 帧）", verify.fps)
+            else -> PetitWriteResult(false, "数据异常，校验未通过", verify.fps)
         }
     }
 

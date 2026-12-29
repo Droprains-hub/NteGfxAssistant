@@ -9,8 +9,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
-import android.widget.Toast
 import com.yunxi.ntegfx.BuildConfig
+import com.yunxi.ntegfx.data.GameVersionRule
+import com.yunxi.ntegfx.data.PetitFpsOptions
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
@@ -45,13 +46,10 @@ class PetitFpsHook : XposedModule() {
         if (param.packageName !in PetitModule.PACKAGES) return
         if (!param.isFirstPackage) return
         if (!started.compareAndSet(false, true)) return
-        // 模块 APK 路径由 LSPosed 直接给出；游戏进程受包可见性限制，自己查不到模块包。
+        val pkg = param.packageName
+        // 先从模块入口取得 APK 信息，游戏进程可能无法按包名查询助手。
         val module = runCatching { moduleApplicationInfo }.getOrNull()
-        val displayRate = UnityDisplayRate.install(this, param.packageName, PetitModule.TAG)
-        Thread(
-            { PetitModule.runInGame(param.packageName, module, displayRate) },
-            "ntegfx-petit120",
-        ).apply { isDaemon = true }.start()
+        if (!PetitModule.scheduleStart(pkg, module)) started.set(false)
     }
 
     private companion object {
@@ -86,7 +84,6 @@ internal object PetitModule {
     private const val CURRENT_W_OFFSET = 0xE8L
     private const val CURRENT_H_OFFSET = 0xECL
 
-    private const val TOAST_ONE = "免费资源，禁止倒卖"
 
     /** 目标帧率范围：60/90/120 和自定义值都落在这里。 */
     private const val MIN_TARGET_FPS = 30
@@ -97,19 +94,27 @@ internal object PetitModule {
     private val resolutionPending = AtomicBoolean(false)
     private val resolutionCallOk = AtomicBoolean(false)
 
-    fun runInGame(pkg: String, module: ApplicationInfo?, displayRate: UnityDisplayRate) {
-        val app = awaitApplication()
-        if (app == null) {
-            log("注入失败")
-            return
+    fun scheduleStart(pkg: String, module: ApplicationInfo?): Boolean =
+        whenGameApplicationReady(pkg, TAG) { app ->
+            if (!GameVersionRule.supportsInstalled(app.packageManager, pkg)) return@whenGameApplicationReady
+            val displayRate = UnityDisplayRate(TAG, preferSupportedTarget = true)
+            displayRate.register(app)
+            Thread(
+                { runInGame(app, pkg, module, displayRate) },
+                "ntegfx-petit120",
+            ).apply { isDaemon = true }.start()
         }
-        if (!isMainProcess(pkg)) {
-            log("非主进程，跳过")
-            return
+
+    private fun runInGame(app: Application, pkg: String, module: ApplicationInfo?, displayRate: UnityDisplayRate) {
+        // 不在 60 帧或关闭状态下提前加载原生库。保留运行中切换档位的能力。
+        while (true) {
+            val fps = if (readControl(app) && readFpsEnabled(app)) readTargetFps(app) else null
+            if (PetitFpsOptions.needsNative(fps, readResolutionBoost(app))) break
+            heartbeat(app, pkg, fps, null, null, null, null, null, null,
+                if (fps == null) "none" else "prefs", if (fps == null) "disabled" else null, "res=off")
+            Thread.sleep(2_000L)
         }
-        displayRate.register(app)
-        startCreditToasts(app)
-        heartbeat(app, pkg, null, null, null, null, null, null, null, "none", "starting")
+        heartbeat(app, pkg, null, null, null, null, null, null, null, "none", "loading_native")
 
         val version = runCatching {
             app.packageManager.getPackageInfo(pkg, 0).versionName
@@ -128,6 +133,7 @@ internal object PetitModule {
             log("加载 native 失败：$detail")
             return
         }
+        heartbeat(app, pkg, null, null, null, maxHz, hz, libSize, null, "none", "waiting_for_unity")
         val base = UnityNativeLoader.awaitUnity(native, TFR_OFFSET, CACHED_OFFSET, SETTER_OFFSET, APPLY_OFFSET + 16L)
         if (base == 0L) {
             heartbeat(app, pkg, null, null, null, maxHz, hz, libSize, null, "none", "unity_mapping_unavailable")
@@ -143,7 +149,7 @@ internal object PetitModule {
         val setResolutionAddr = base + SET_RESOLUTION_OFFSET
 
         // 代码签名是硬门禁：setter 指令里同时编码了 s_TargetFrameRate 的页地址与偏移，
-        // 签名不匹配就说明偏移不能复用，直接写变量可能写坏别的数据，所以只上报不写。
+        // 签名不匹配就说明偏移不能复用，直接写变量可能写坏别的数据，所以只记本地日志。
         if (!verifyBuild(native, base)) {
             heartbeat(
                 app, pkg, null, null, null, maxHz, hz, libSize, null, "none",
@@ -160,7 +166,7 @@ internal object PetitModule {
         // 总开关关闭时恢复到这个值，而不是继续保留上次注入的帧率。
         val startupTarget = native.readInt(tfrAddr)
         val originalFps = startupTarget.takeIf { it in 1..240 } ?: DEFAULT_TARGET_FPS
-        var originalRestored = false
+        var originalRestored = true
         log("原帧率=$originalFps")
 
         // 视距初始化钩子曾在 UnityMain 的 QualitySettings 构造过程中触发原生崩溃。
@@ -208,7 +214,9 @@ internal object PetitModule {
                 val targetHeight = readResolutionHeight(app)
                 var requested: Pair<Int, Int>? = null
                 var current: Pair<Int, Int>? = null
-                val manager = native.readPtr(base + SCREEN_MANAGER_PTR_OFFSET)
+                val manager = if (resolutionSupported && (boost || originalResolution != null)) {
+                    native.readPtr(base + SCREEN_MANAGER_PTR_OFFSET)
+                } else 0L
                 if (manager != 0L) {
                     requested = native.readInt(manager + REQUESTED_W_OFFSET) to
                         native.readInt(manager + REQUESTED_H_OFFSET)
@@ -355,22 +363,6 @@ internal object PetitModule {
         if (landscape) maxOf(w, h) to minOf(w, h) else minOf(w, h) to maxOf(w, h)
     }.getOrDefault(0 to 0)
 
-    /**
-     * 开屏提示：和蓝色星原 / 异环同款两条。
-     *
-     * 与目标帧率、分辨率增强开关无关。
-     */
-    /**
-     * 星布谷地启动到首帧比异环慢，Toast 太早会被系统随窗口切换一起收掉，
-     * 所以等游戏界面稳定后再弹。
-     */
-    private fun startCreditToasts(app: Application) {
-        Thread({
-            Thread.sleep(12_000L)
-            toast(app, TOAST_ONE)
-        }, "ntegfx-petit-credit").apply { isDaemon = true }.start()
-    }
-
     /** 缺文件按开启处理：模块只要被 LSPosed 注入就应该生效。 */
     private fun readControl(app: Application): Boolean = runCatching {
         val file = File(app.filesDir, "ntegfx/enabled")
@@ -385,24 +377,6 @@ internal object PetitModule {
     }.getOrDefault(DEFAULT_TARGET_FPS)
 
     // ------------------------------------------------------------ 环境探测
-
-    private fun awaitApplication(): Application? {
-        repeat(1200) {
-            val app = runCatching {
-                Class.forName("android.app.ActivityThread")
-                    .getMethod("currentApplication")
-                    .invoke(null) as? Application
-            }.getOrNull()
-            if (app != null) return app
-            Thread.sleep(50L)
-        }
-        return null
-    }
-
-    private fun isMainProcess(pkg: String): Boolean = runCatching {
-        val raw = File("/proc/self/cmdline").readBytes().toString(Charsets.UTF_8)
-        raw.substringBefore('\u0000') == pkg
-    }.getOrDefault(false)
 
     @Suppress("DEPRECATION")
     private fun displayInfo(app: Application): Pair<Float, Float> = runCatching {
@@ -497,11 +471,7 @@ internal object PetitModule {
 
     private fun fmt(value: Float): String = String.format(Locale.US, "%.1f", value)
 
-    private fun toast(app: Application, text: String) {
-        Handler(Looper.getMainLooper()).post {
-            runCatching { Toast.makeText(app, text, Toast.LENGTH_LONG).show() }
-        }
-    }
+
 
     private fun log(message: String) {
         runCatching { Log.i(TAG, message) }

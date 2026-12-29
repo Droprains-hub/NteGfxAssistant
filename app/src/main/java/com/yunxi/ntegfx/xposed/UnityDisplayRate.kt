@@ -2,20 +2,18 @@ package com.yunxi.ntegfx.xposed
 
 import android.app.Activity
 import android.app.Application
-import android.app.Instrumentation
 import android.content.ContextWrapper
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
-import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 
@@ -23,19 +21,23 @@ import kotlin.math.abs
 internal class UnityDisplayRate(
     private val tag: String,
     private val strictFrameRate: Boolean = false,
+    private val preferSupportedTarget: Boolean = false,
 ) : Application.ActivityLifecycleCallbacks, SurfaceHolder.Callback {
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean()
     @Volatile private var requestedFps: Int? = null
     @Volatile private var activeHz = 0f
+    @Volatile private var supportedTarget = 0
     private var registeredApp: Application? = null
-    private var startupHook: XposedInterface.HookHandle? = null
 
     @Volatile private var activity: Activity? = null
     private var originalMode: Int? = null
     private var holder: SurfaceHolder? = null
     private var requestedSurface: Surface? = null
     private var surfaceHz: Float? = null
+    private val verifyPadMode = Runnable { schedule() }
+    private var padRetries = 0
+    private var lastSurfaceVoteAt = 0L
     private var lastModeRequest: Triple<Int, Int, Int>? = null
 
     @Synchronized
@@ -46,7 +48,7 @@ internal class UnityDisplayRate(
     }
 
     fun effectiveFps(fps: Int): Int =
-        if (strictFrameRate) fps else frameRateForRefresh(fps, activeHz)
+        if (strictFrameRate || fps == supportedTarget) fps else frameRateForRefresh(fps, activeHz)
 
     fun bindPlayer(view: View) {
         if (activity != null) return
@@ -54,9 +56,14 @@ internal class UnityDisplayRate(
             if (activity != null || !view.hasWindowFocus()) return@post
             val game = generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }
                 .filterIsInstance<Activity>().firstOrNull() ?: return@post
-            register(game.application)
-            onActivityResumed(game)
+            bindActivity(game)
         }
+    }
+
+    fun bindActivity(game: Activity) {
+        if (activity === game) return
+        register(game.application)
+        onActivityResumed(game)
     }
 
     fun request(fps: Int?) {
@@ -86,7 +93,6 @@ internal class UnityDisplayRate(
         val display = if (Build.VERSION.SDK_INT >= 30) active.display
             else active.windowManager.defaultDisplay
         val current = display?.mode ?: return
-        activeHz = current.refreshRate
         val candidates = display.supportedModes
             .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
         val matched = if (strictFrameRate) {
@@ -98,6 +104,9 @@ internal class UnityDisplayRate(
         } else {
             candidates.modeForFrameRate(fps) { it.refreshRate } ?: current
         }
+        val exactTarget = preferSupportedTarget && abs(matched.refreshRate - fps) < 0.5f
+        supportedTarget = if (exactTarget) fps else 0
+        activeHz = current.refreshRate
 
         val window = active.window
         val attrs = window.attributes
@@ -121,12 +130,33 @@ internal class UnityDisplayRate(
         }
         val surface = visibleHolder?.surface?.takeIf { it.isValid } ?: return
         val refresh = matched.refreshRate
-        if (requestedSurface === surface && surfaceHz == refresh) return
-        clearSurfaceVote()
-        surface.setFrameRate(refresh, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        val switchPad = needsPad120Switch(active.packageName, Build.MODEL, fps, refresh, current.refreshRate)
+        if (!switchPad) {
+            main.removeCallbacks(verifyPadMode)
+            padRetries = 0
+        } else if (padRetries < 3 && !main.hasCallbacks(verifyPadMode)) {
+            padRetries++
+            main.postDelayed(verifyPadMode, 1_200L)
+        }
+        val sameVote = requestedSurface === surface && surfaceHz == refresh
+        val now = SystemClock.uptimeMillis()
+        if (sameVote && (!(exactTarget || switchPad) || current.modeId == matched.modeId || now - lastSurfaceVoteAt < 1_000L)) {
+            return
+        }
+        if (!sameVote) clearSurfaceVote()
+        if ((exactTarget || switchPad) && Build.VERSION.SDK_INT >= 31) {
+            surface.setFrameRate(
+                refresh,
+                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                Surface.CHANGE_FRAME_RATE_ALWAYS,
+            )
+        } else {
+            surface.setFrameRate(refresh, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+        }
         requestedSurface = surface
         surfaceHz = refresh
-        Log.i(tag, "FPS surface request target=$fps requestedHz=$refresh")
+        lastSurfaceVoteAt = now
+        if (!sameVote) Log.i(tag, "FPS surface request target=$fps requestedHz=$refresh")
     }
 
     private fun findSurface(view: View): SurfaceView? {
@@ -154,9 +184,12 @@ internal class UnityDisplayRate(
     }
 
     private fun restore(active: Activity) {
+        main.removeCallbacks(verifyPadMode)
+        padRetries = 0
         detachSurface()
         lastModeRequest = null
         activeHz = 0f
+        supportedTarget = 0
         val mode = originalMode ?: return
         originalMode = null
         val window = active.window
@@ -201,20 +234,13 @@ internal class UnityDisplayRate(
 
     companion object {
         fun install(
-            module: XposedModule,
             packageName: String,
             tag: String,
             strictFrameRate: Boolean = false,
+            preferSupportedTarget: Boolean = false,
         ): UnityDisplayRate {
-            val rate = UnityDisplayRate(tag, strictFrameRate)
-            runCatching {
-                val onCreate = Instrumentation::class.java.getMethod("callApplicationOnCreate", Application::class.java)
-                rate.startupHook = module.hook(onCreate).intercept { chain ->
-                    val app = chain.args[0] as? Application
-                    if (app?.packageName == packageName) rate.register(app)
-                    chain.proceed()
-                }
-            }.onFailure { Log.w(tag, "Could not register early window listener", it) }
+            val rate = UnityDisplayRate(tag, strictFrameRate, preferSupportedTarget)
+            whenGameApplicationReady(packageName, tag, rate::register)
             return rate
         }
     }

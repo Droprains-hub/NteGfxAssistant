@@ -17,7 +17,7 @@ object Logx {
 
     enum class Level { DEBUG, INFO, WARN, ERROR }
 
-    enum class Module { ROOT, FILE, CONFIG, NET, UI }
+    enum class Module { ROOT, FILE, CONFIG, UI }
 
     private const val MAX_FILE_BYTES = 2L * 1024 * 1024
     private const val MAX_FILES = 15
@@ -39,7 +39,7 @@ object Logx {
     @Synchronized
     fun init(context: Context) {
         if (dir != null) return
-        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val base = context.noBackupFilesDir
         val logDir = File(base, "logs").apply { mkdirs() }
         dir = logDir
         rotateIfNeeded()
@@ -63,16 +63,6 @@ object Logx {
     fun e(module: Module, event: String, detail: String? = null, result: String? = null, durationMs: Long? = null) =
         write(Level.ERROR, module, event, detail, result, durationMs)
 
-    /** 冷启动环境快照，便于还原当时的运行条件。 */
-    @Synchronized
-    fun snapshot(entries: List<Pair<String, String>>) {
-        i(Module.UI, "会话启动", "会话 $sessionId")
-        entries.forEach { (key, value) ->
-            appendRaw("[${timeFormat.format(Date())}][INFO][SNAPSHOT][$sessionId] $key: ${value.sanitize()}")
-        }
-    }
-
-    @Synchronized
     private fun write(
         level: Level,
         module: Module,

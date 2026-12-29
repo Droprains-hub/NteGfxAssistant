@@ -26,7 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,7 +54,6 @@ import com.yunxi.ntegfx.ui.AppViewModel
 import com.yunxi.ntegfx.ui.LocalStrings
 import com.yunxi.ntegfx.ui.components.NteCard
 import com.yunxi.ntegfx.ui.components.NteChoiceButton
-import com.yunxi.ntegfx.ui.components.PageTitle
 import com.yunxi.ntegfx.ui.components.PrimaryActionButton
 import com.yunxi.ntegfx.ui.components.StatusPill
 import com.yunxi.ntegfx.ui.components.gameIconRes
@@ -71,7 +70,7 @@ import kotlinx.coroutines.delay
  * 60 帧静默写 PlayerPrefs；90/120/自定义走 LSPosed 注入。
  */
 @Composable
-fun PetitConfigScreen(vm: AppViewModel) {
+fun PetitConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
     val strings = LocalStrings.current
     val extra = LocalNteExtra.current
     val dimens = LocalNteDimens.current
@@ -101,7 +100,7 @@ fun PetitConfigScreen(vm: AppViewModel) {
                 .padding(horizontal = dimens.pagePadding),
         ) {
             Spacer(Modifier.height(26.dp))
-            PageTitle(strings.configTitle, collapse = collapse)
+            ConfigPageTitle(strings.configTitle, vm.canSwitchGame, onSwitchGame, collapse)
             Spacer(Modifier.height(16.dp))
 
             // ---------------------------------------------------------- 区服卡
@@ -139,7 +138,7 @@ fun PetitConfigScreen(vm: AppViewModel) {
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             Icons.Filled.KeyboardArrowDown,
-                            contentDescription = strings.serverPicker,
+                            contentDescription = strings.display(strings.serverPicker),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
@@ -154,83 +153,85 @@ fun PetitConfigScreen(vm: AppViewModel) {
             }
 
             Spacer(Modifier.height(dimens.cardGap))
-            Stagger(0) {
-                NteCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            strings.petitFpsLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        PetitToggle(
-                            checked = vm.petitFpsEnabled,
-                            onCheckedChange = { vm.updatePetitFpsEnabled(it) },
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PetitFpsOptions.presets.forEach { fps ->
+            VersionGate {
+                Stagger(0) {
+                    NteCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                strings.petitFpsLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            PetitToggle(
+                                checked = vm.petitFpsEnabled,
+                                onCheckedChange = { vm.updatePetitFpsEnabled(it) },
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PetitFpsOptions.presets.forEach { fps ->
+                                NteChoiceButton(
+                                    label = "$fps",
+                                    selected = vm.petitFps == fps,
+                                    modifier = Modifier.weight(1f),
+                                    height = 42.dp,
+                                    onClick = { vm.selectPetitFps(fps) },
+                                )
+                            }
                             NteChoiceButton(
-                                label = "$fps",
-                                selected = vm.petitFps == fps,
+                                label = strings.petitCustom,
+                                selected = !PetitFpsOptions.isPreset(vm.petitFps),
                                 modifier = Modifier.weight(1f),
                                 height = 42.dp,
-                                onClick = { vm.selectPetitFps(fps) },
+                                onClick = { showCustom = true },
                             )
                         }
-                        NteChoiceButton(
-                            label = strings.petitCustom,
-                            selected = !PetitFpsOptions.isPreset(vm.petitFps),
-                            modifier = Modifier.weight(1f),
-                            height = 42.dp,
-                            onClick = { showCustom = true },
-                        )
+                        UnityFrameRateHint(vm.petitFps)
                     }
-                    UnityFrameRateHint(vm.petitFps)
                 }
-            }
 
-            Spacer(Modifier.height(dimens.cardGap))
-            Stagger(0) {
-                NteCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = strings.petitResolutionBoost,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        PetitToggle(
-                            checked = vm.petitResolutionBoost,
-                            onCheckedChange = { vm.setResolutionBoost(it) },
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PetitResolutionOptions.values.forEach { target ->
-                            NteChoiceButton(
-                                label = if (strings.english) {
-                                    PetitResolutionOptions.labelEn(target)
-                                } else {
-                                    PetitResolutionOptions.labelZh(target)
-                                },
-                                selected = vm.petitResolutionHeight == target,
-                                enabled = vm.petitResolutionBoost,
+                Spacer(Modifier.height(dimens.cardGap))
+                Stagger(0) {
+                    NteCard {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = strings.petitResolutionBoost,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
-                                height = 38.dp,
-                                onClick = { vm.selectPetitResolutionHeight(target) },
                             )
+                            PetitToggle(
+                                checked = vm.petitResolutionBoost,
+                                onCheckedChange = { vm.setResolutionBoost(it) },
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PetitResolutionOptions.values.forEach { target ->
+                                NteChoiceButton(
+                                    label = if (strings.english) {
+                                        PetitResolutionOptions.labelEn(target)
+                                    } else {
+                                        PetitResolutionOptions.labelZh(target)
+                                    },
+                                    selected = vm.petitResolutionHeight == target,
+                                    enabled = vm.petitResolutionBoost,
+                                    modifier = Modifier.weight(1f),
+                                    height = 38.dp,
+                                    onClick = { vm.selectPetitResolutionHeight(target) },
+                                )
+                            }
                         }
                     }
                 }
-            }
 
+            }
             Spacer(Modifier.height(130.dp))
         }
 
         // ---------------------------------------------------------- 底部操作
-        Column(
+        VersionGate(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -312,15 +313,17 @@ private fun PetitToggle(
 }
 
 @Composable
-private fun CustomFpsDialog(
+internal fun CustomFpsDialog(
     current: Int,
+    range: IntRange = PetitFpsOptions.MIN..PetitFpsOptions.MAX,
+    fieldLabel: String = LocalStrings.current.petitFpsField,
     onDismiss: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
     val strings = LocalStrings.current
-    var text by remember(current) { mutableStateOf(current.toString()) }
+    var text by remember(current) { mutableStateOf(if (current in range) current.toString() else "") }
     val value = text.toIntOrNull()
-    val valid = value != null && value in PetitFpsOptions.MIN..PetitFpsOptions.MAX
+    val valid = value != null && value in range
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -333,7 +336,7 @@ private fun CustomFpsDialog(
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                label = { Text(strings.petitFpsField) },
+                label = { Text(fieldLabel) },
             )
         },
         confirmButton = {

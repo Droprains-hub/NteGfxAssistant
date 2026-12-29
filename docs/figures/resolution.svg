@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 398" width="960" height="398" role="img" aria-labelledby="title desc">
+<title id="title">2K 档 · 目标渲染短边</title><desc id="desc">屏幕短边为 1080、1440、1800 像素时，蓝色星原和星布谷地均为 1440，原神为 972、1296、1440，终末地为 864、1152、1440。</desc>
+<style>text{font-family:Inter,"Segoe UI","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums} .mono{font-family:"SFMono-Regular",Consolas,monospace}</style>
+<rect x="0" y="0" width="960" height="398" rx="15" fill="#f8f9fd" stroke="#dce0ed"/>
+<text x="29" y="44" font-size="24" font-weight="720" text-anchor="start" fill="#201e38" >2K 档 · 目标渲染短边</text>
+<text x="927" y="42" font-size="14" font-weight="600" text-anchor="end" fill="#535874" letter-spacing="1.2">单位  /  像素</text>
+<rect x="31" y="69" width="16" height="16" rx="4" fill="#6947C5" />
+<text x="56" y="84" font-size="17" font-weight="570" text-anchor="start" fill="#201e38" >蓝色星原、星布谷地</text>
+<rect x="288" y="69" width="16" height="16" rx="4" fill="#117F79" />
+<text x="313" y="84" font-size="17" font-weight="570" text-anchor="start" fill="#201e38" >原神</text>
+<rect x="438" y="69" width="16" height="16" rx="4" fill="#CC5237" />
+<text x="463" y="84" font-size="17" font-weight="570" text-anchor="start" fill="#201e38" >明日方舟：终末地</text>
+<text x="70" y="341" font-size="16" font-weight="500" text-anchor="end" fill="#535874" >0</text>
+<path d="M82 335H927" stroke="#d7dae9" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="70" y="276.2" font-size="16" font-weight="500" text-anchor="end" fill="#535874" >480</text>
+<path d="M82 270.2H927" stroke="#d7dae9" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<text x="70" y="211.39999999999998" font-size="16" font-weight="500" text-anchor="end" fill="#535874" >960</text>
+<path d="M82 205.39999999999998H927" stroke="#d7dae9" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<text x="70" y="146.6" font-size="16" font-weight="500" text-anchor="end" fill="#535874" >1440</text>
+<path d="M82 140.6H927" stroke="#d7dae9" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<text x="224" y="371" font-size="18" font-weight="630" text-anchor="middle" fill="#201e38" >2400 × 1080</text>
+<path d="M120 335V146.6q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#6947C5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="151" y="130.6" font-size="18" font-weight="700" text-anchor="middle" fill="#6947C5" >1440</text>
+<path d="M193 335V209.78q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#117F79" stroke-linecap="round" stroke-linejoin="round" />
+<text x="224" y="193.78" font-size="18" font-weight="700" text-anchor="middle" fill="#117F79" >972</text>
+<path d="M266 335V224.35999999999999q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#CC5237" stroke-linecap="round" stroke-linejoin="round" />
+<text x="297" y="208.35999999999999" font-size="18" font-weight="700" text-anchor="middle" fill="#CC5237" >864</text>
+<text x="504" y="371" font-size="18" font-weight="630" text-anchor="middle" fill="#201e38" >2560 × 1440</text>
+<path d="M400 335V146.6q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#6947C5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="431" y="130.6" font-size="18" font-weight="700" text-anchor="middle" fill="#6947C5" >1440</text>
+<path d="M473 335V166.04q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#117F79" stroke-linecap="round" stroke-linejoin="round" />
+<text x="504" y="150.04" font-size="18" font-weight="700" text-anchor="middle" fill="#117F79" >1296</text>
+<path d="M546 335V185.48q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#CC5237" stroke-linecap="round" stroke-linejoin="round" />
+<text x="577" y="169.48" font-size="18" font-weight="700" text-anchor="middle" fill="#CC5237" >1152</text>
+<text x="784" y="371" font-size="18" font-weight="630" text-anchor="middle" fill="#201e38" >2880 × 1800</text>
+<path d="M680 335V146.6q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#6947C5" stroke-linecap="round" stroke-linejoin="round" />
+<text x="711" y="130.6" font-size="18" font-weight="700" text-anchor="middle" fill="#6947C5" >1440</text>
+<path d="M753 335V146.6q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#117F79" stroke-linecap="round" stroke-linejoin="round" />
+<text x="784" y="130.6" font-size="18" font-weight="700" text-anchor="middle" fill="#117F79" >1440</text>
+<path d="M826 335V146.6q0 -6 6 -6h50q6 0 6 6V335Z" stroke="none" stroke-width="0" fill="#CC5237" stroke-linecap="round" stroke-linejoin="round" />
+<text x="857" y="130.6" font-size="18" font-weight="700" text-anchor="middle" fill="#CC5237" >1440</text>
+
+</svg>

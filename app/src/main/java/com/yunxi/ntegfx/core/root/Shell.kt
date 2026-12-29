@@ -1,5 +1,6 @@
 package com.yunxi.ntegfx.core.root
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -41,6 +42,82 @@ object Shell {
     fun run(command: String, timeoutMs: Long = 10_000L): ShellResult {
         val useMountMaster = supportsMountMaster()
         return execute(command, timeoutMs, useMountMaster)
+    }
+
+    /**
+     * 与 [run] 相同，但先把 [stdin] 写入子进程标准输入再关闭。
+     * 配置写入依赖 `cat > 文件` 从 stdin 读正文，避免命令行长度和转义问题。
+     */
+    fun runWithInput(command: String, stdin: ByteArray?, timeoutMs: Long = 10_000L): ShellResult {
+        val started = System.currentTimeMillis()
+        var process: Process? = null
+        try {
+            val wrapped = "sh -c " + quote(command)
+            val argv = if (supportsMountMaster()) {
+                arrayOf("su", "-M", "-c", wrapped)
+            } else {
+                arrayOf("su", "-c", wrapped)
+            }
+            process = ProcessBuilder(*argv)
+                .redirectErrorStream(false)
+                .start()
+
+            // 先起读线程再写 stdin，避免子进程输出把管道写满造成死锁。
+            // stdout 必须按原始字节取回：配置正文要参与 SHA-256 比对，按行重组会补出
+            // 文件本身没有的行尾换行，导致哈希永远对不上。
+            val out = ByteArrayOutputStream()
+            val err = StringBuilder()
+            val outThread = thread(isDaemon = true, name = "su-in-out") {
+                runCatching { process.inputStream.use { it.copyTo(out) } }
+            }
+            val errThread = thread(isDaemon = true, name = "su-in-err") {
+                runCatching {
+                    process.errorStream.bufferedReader().useLines { lines ->
+                        lines.forEach { err.append(it).append('\n') }
+                    }
+                }
+            }
+
+            runCatching {
+                process.outputStream.use { output ->
+                    if (stdin != null && stdin.isNotEmpty()) output.write(stdin)
+                    output.flush()
+                }
+            }
+
+            val finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            if (!finished) {
+                process.destroyForcibly()
+                outThread.join(500)
+                errThread.join(500)
+                return ShellResult(
+                    command = command,
+                    code = -1,
+                    stdout = out.toString(Charsets.UTF_8.name()),
+                    stderr = err.toString(),
+                    timedOut = true,
+                    durationMs = System.currentTimeMillis() - started,
+                )
+            }
+            outThread.join(1_000)
+            errThread.join(1_000)
+            return ShellResult(
+                command = command,
+                code = process.exitValue(),
+                stdout = out.toString(Charsets.UTF_8.name()),
+                stderr = err.toString(),
+                durationMs = System.currentTimeMillis() - started,
+            )
+        } catch (t: Throwable) {
+            process?.destroyForcibly()
+            return ShellResult(
+                command = command,
+                code = -1,
+                stdout = "",
+                stderr = t.message ?: t.javaClass.simpleName,
+                durationMs = System.currentTimeMillis() - started,
+            )
+        }
     }
 
     /** 强制在全局 namespace 下执行，用于跨应用数据目录的诊断。 */
@@ -109,7 +186,7 @@ object Shell {
         }
     }
 
-    private fun supportsMountMaster(): Boolean {
+    internal fun supportsMountMaster(): Boolean {
         mountMasterSupported?.let { return it }
         val probe = execute("id", 15_000L, useMountMaster = true)
         val supported = !probe.timedOut && probe.code == 0 && probe.stdout.contains("uid=0")
@@ -117,7 +194,7 @@ object Shell {
         return supported
     }
 
-    private fun execute(command: String, timeoutMs: Long, useMountMaster: Boolean): ShellResult {
+    internal fun execute(command: String, timeoutMs: Long, useMountMaster: Boolean): ShellResult {
         val started = System.currentTimeMillis()
         var process: Process? = null
         try {

@@ -24,8 +24,8 @@
 // Before shadowhook was open sourced in February 2022, it was developed by
 // the following developers from ByteDance's App Health Team:
 //
-// Kelun Cai (caikelun@bytedance.com)
-// Pengying Xu (xupengying@bytedance.com)
+// Kelun Cai
+// Pengying Xu
 //
 
 #ifndef BYTEDANCE_SHADOWHOOK_H

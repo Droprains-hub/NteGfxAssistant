@@ -9,7 +9,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.WindowManager
-import android.widget.Toast
 import com.yunxi.ntegfx.BuildConfig
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
@@ -40,7 +39,7 @@ class AzurFpsHook : XposedModule() {
         if (!started.compareAndSet(false, true)) return
         val module = runCatching { moduleApplicationInfo }.getOrNull()
         val displayRate = UnityDisplayRate.install(
-            this, param.packageName, AzurModule.TAG, strictFrameRate = true,
+            param.packageName, AzurModule.TAG, strictFrameRate = true,
         )
         Thread(
             { AzurModule.runInGame(param.packageName, module, displayRate) },
@@ -69,7 +68,6 @@ internal object AzurModule {
     private const val MODE_OFFSET = 0x1801D3CL
     private const val SETTER_OFFSET = 0x7CA438L
 
-    private const val TOAST_ONE = "免费资源，禁止倒卖"
 
     /** 自定义帧率范围与 App 的输入范围保持一致。 */
     private const val MIN_TARGET_FPS = 30
@@ -94,7 +92,6 @@ internal object AzurModule {
             return
         }
         // 按「打开游戏后 5 秒」计时：从进程起来就开始排，不等到 libunity 加载完。
-        startCreditToasts(app)
         // 高帧率必须有物理刷新率支撑：把游戏窗口切到与目标帧率匹配的 display mode。
         displayRate.register(app)
         heartbeat(app, pkg, null, null, null, null, null, null, "none", "starting")
@@ -289,17 +286,6 @@ internal object AzurModule {
         return if (width > 0 && height > 0) width to height else null
     }
 
-    /**
-     * 打开游戏后 5 秒弹第一条，显示 3 秒（LENGTH_LONG），再停 2 秒弹第二条。
-     * 注入被 App 关掉时不弹。
-     */
-    private fun startCreditToasts(app: Application) {
-        Thread({
-            Thread.sleep(5_000L)
-            if (readControl(app)) toast(app, TOAST_ONE)
-        }, "ntegfx-azur-credit").apply { isDaemon = true }.start()
-    }
-
     /** 缺文件按开启处理：模块只要被 LSPosed 注入就应该生效。 */
     private fun readControl(app: Application): Boolean = runCatching {
         val file = File(app.filesDir, "ntegfx/enabled")
@@ -472,11 +458,7 @@ internal object AzurModule {
 
     private fun fmt(value: Float): String = String.format(Locale.US, "%.1f", value)
 
-    private fun toast(app: Application, text: String) {
-        Handler(Looper.getMainLooper()).post {
-            runCatching { Toast.makeText(app, text, Toast.LENGTH_LONG).show() }
-        }
-    }
+
 
     private fun log(message: String) {
         runCatching { Log.i(TAG, message) }

@@ -435,6 +435,10 @@ static void *il2cpp_symbol(const char *name) {
     return NULL;
 }
 
+void *endfield_il2cpp_export(const char *name) {
+    return il2cpp_symbol(name);
+}
+
 static int il2cpp_ready = 0;
 static il2cpp_resolve_icall_fn resolve_icall_cached = NULL;
 

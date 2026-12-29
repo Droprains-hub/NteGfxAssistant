@@ -7,6 +7,9 @@ internal object EndfieldGraphics {
     const val DIAGNOSTIC_TAG = "NteGfxEndfield"
     const val FPS = "target_fps"
     const val RESOLUTION = "resolution"
+    const val ANTI_DITHER = "anti_dither"
+    const val DESKTOP_UI = "desktop_ui"
+    const val HIDE_UID = "hide_uid"
     const val LIVE_FPS = "live_fps"
     const val LIVE_APPEARANCE = "live_fps_appearance"
 
@@ -30,21 +33,43 @@ enum class EndfieldRegion(
     }
 }
 
-internal enum class EndfieldResolution(val label: String, private val shortEdge: Int) {
-    ORIGINAL("原版", 0),
-    K1("1K", 1080),
-    K2("2K", 1440),
-    K3("3K", 1800);
+internal enum class EndfieldResolution(val label: String, private val shortEdgeFactor: Double) {
+    ORIGINAL("原版", 0.0),
+    NATIVE("原生", 1.0),
+    K1("1K", 0.6),
+    K2("2K", 0.8),
+    K3("3K", 1.0);
 
+    /** Tiers are fractions of the device's own short edge, so any panel keeps its aspect and
+     *  never renders above native: 1K/2K/3K = 60%/80%/100% of the screen. */
     fun dimensions(width: Int, height: Int): Pair<Int, Int>? {
-        if (shortEdge == 0 || width <= 0 || height <= 0) return null
+        if (shortEdgeFactor <= 0.0 || width <= 0 || height <= 0) return null
+        if (this == NATIVE) return width to height
         val aspect = maxOf(width, height).toDouble() / minOf(width, height)
+        val nativeShort = minOf(width, height)
+        val shortEdge = maxOf(2, (nativeShort * shortEdgeFactor).roundToInt() / 2 * 2)
         val longEdge = (shortEdge * aspect / 2).roundToInt() * 2
         return if (width >= height) longEdge to shortEdge else shortEdge to longEdge
     }
 
     companion object {
         fun read(name: String?) = entries.firstOrNull { it.name == name } ?: ORIGINAL
+    }
+}
+
+internal data class EndfieldDisplayOptions(
+    val resolution: EndfieldResolution = EndfieldResolution.ORIGINAL,
+    val antiDither: Boolean = false,
+    val desktopUi: Boolean = false,
+    val hideUid: Boolean = false,
+) {
+    companion object {
+        fun read(values: Map<String, *>): EndfieldDisplayOptions = EndfieldDisplayOptions(
+            resolution = EndfieldResolution.read(values[EndfieldGraphics.RESOLUTION] as? String),
+            antiDither = values[EndfieldGraphics.ANTI_DITHER] == true,
+            desktopUi = values[EndfieldGraphics.DESKTOP_UI] == true,
+            hideUid = values[EndfieldGraphics.HIDE_UID] == true,
+        )
     }
 }
 

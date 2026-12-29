@@ -13,3 +13,8 @@ internal fun frameRateForRefresh(fps: Int, hz: Float): Int {
 internal fun <T> List<T>.modeForFrameRate(fps: Int, refreshRate: (T) -> Float): T? =
     maxWithOrNull(compareBy<T> { frameRateForRefresh(fps, refreshRate(it)) }
         .thenByDescending(refreshRate))
+
+// The OPD2409 uses a 120 Hz display mode for Genshin's 121 FPS engine preset.
+internal fun needsPad120Switch(pkg: String, model: String, fps: Int, requested: Float, active: Float) =
+    pkg == "com.miHoYo.Yuanshen" && model.equals("OPD2409", ignoreCase = true) &&
+        fps == 121 && kotlin.math.abs(requested - 120f) < 0.5f && kotlin.math.abs(active - 144f) < 0.5f

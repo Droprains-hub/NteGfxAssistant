@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 350" width="960" height="350" role="img" aria-labelledby="title desc">
+<title id="title">游戏选择、画质配置与主题设置</title><desc id="desc">界面示意。左侧为客户端选择，中间为原神的分辨率配置，右侧为极光主题选项。</desc>
+<style>text{font-family:Inter,"Segoe UI","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums} .mono{font-family:"SFMono-Regular",Consolas,monospace}</style>
+<defs>
+<linearGradient id="bg" x1="0" x2="1" y1="1" y2=".1"><stop stop-color="#221738"/><stop offset=".42" stop-color="#4b3781"/><stop offset="1" stop-color="#201e3d"/></linearGradient>
+<linearGradient id="side" x1="0" x2="0.7" y1="0" y2="1"><stop stop-color="#f5efff"/><stop offset="1" stop-color="#e7e8fa"/></linearGradient>
+<linearGradient id="main" x1=".2" y1="0" x2="1" y2="1"><stop stop-color="#2c2346"/><stop offset="1" stop-color="#171929"/></linearGradient>
+<linearGradient id="ray" x1="0" x2="1" y1=".5" y2=".5"><stop stop-color="#ff9ab9"/><stop offset=".45" stop-color="#bba7ff"/><stop offset="1" stop-color="#8bded3"/></linearGradient>
+<clipPath id="cut"><rect width="960" height="350" rx="16"/></clipPath>
+</defs><g clip-path="url(#cut)"><rect x="0" y="0" width="960" height="350" rx="0" fill="url(#bg)" />
+<path d="M-15 14 C 151 240 223 -130 430 84 S 652 440 999 24" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.13"/>
+<path d="M-15 24 C 151 245 223 -119 430 93 S 652 431 999 32" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.14300000000000002"/>
+<path d="M-15 34 C 151 250 223 -108 430 102 S 652 422 999 40" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.156"/>
+<path d="M-15 44 C 151 255 223 -97 430 111 S 652 413 999 48" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.169"/>
+<path d="M-15 54 C 151 260 223 -86 430 120 S 652 404 999 56" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.182"/>
+<path d="M-15 64 C 151 265 223 -75 430 129 S 652 395 999 64" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.195"/>
+<path d="M-15 74 C 151 270 223 -64 430 138 S 652 386 999 72" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.20800000000000002"/>
+<path d="M-15 84 C 151 275 223 -53 430 147 S 652 377 999 80" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.221"/>
+<path d="M-15 94 C 151 280 223 -42 430 156 S 652 368 999 88" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.23399999999999999"/>
+<path d="M-15 104 C 151 285 223 -31 430 165 S 652 359 999 96" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.247"/>
+<path d="M-15 114 C 151 290 223 -20 430 174 S 652 350 999 104" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.26"/>
+<path d="M-15 124 C 151 295 223 -9 430 183 S 652 341 999 112" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.273"/>
+<path d="M-15 134 C 151 300 223 2 430 192 S 652 332 999 120" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.28600000000000003"/>
+<path d="M-15 144 C 151 305 223 13 430 201 S 652 323 999 128" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.299"/>
+<path d="M-15 154 C 151 310 223 24 430 210 S 652 314 999 136" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.312"/>
+<path d="M-15 164 C 151 315 223 35 430 219 S 652 305 999 144" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.32499999999999996"/>
+<path d="M-15 174 C 151 320 223 46 430 228 S 652 296 999 152" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.33799999999999997"/>
+<path d="M-15 184 C 151 325 223 57 430 237 S 652 287 999 160" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.351"/>
+<path d="M-15 194 C 151 330 223 68 430 246 S 652 278 999 168" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.364"/>
+<path d="M-15 204 C 151 335 223 79 430 255 S 652 269 999 176" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.377"/>
+<path d="M-15 214 C 151 340 223 90 430 264 S 652 260 999 184" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.39"/>
+<path d="M-15 224 C 151 345 223 101 430 273 S 652 251 999 192" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.40299999999999997"/>
+<path d="M-15 234 C 151 350 223 112 430 282 S 652 242 999 200" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.416"/>
+<path d="M-15 244 C 151 355 223 123 430 291 S 652 233 999 208" stroke="url(#ray)" stroke-width="1.2" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="0.429"/>
+<g transform="translate(32 39)">
+<rect x="0" y="0" width="272" height="272" rx="23" fill="url(#side)" stroke="#ffffff" stroke-opacity=".5"/>
+<text x="19" y="40" font-size="23" font-weight="720" text-anchor="start" fill="#221f37" >选择游戏</text>
+<rect x="13" y="57" width="246" height="134" rx="14" fill="#fff" />
+<g transform="translate(24 68)">
+<rect x="0" y="0" width="34" height="34" rx="10" fill="#eae4ff" />
+<g transform="translate(5 4)">
+<path d="M1 8l11 -6 11 6 -11 6Z M1 13l11 6 11 -6 M1 18l11 6 11 -6" stroke="#704bc7" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+</g>
+<text x="66" y="91" font-size="17" font-weight="650" text-anchor="start" fill="#221f37" >原神</text>
+<path d="M230 88l5 -5l5 5" stroke="#655e7c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="24" y="114" width="224" height="34" rx="8" fill="#eee8ff" />
+<text x="36" y="137" font-size="16" font-weight="630" text-anchor="start" fill="#6e4cbd" >官服</text>
+<text x="204" y="136" font-size="14" font-weight="530" text-anchor="end" fill="#6e4cbd" >使用中</text>
+<path d="M220 131l4 4l8 -9" stroke="#6e4cbd" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="36" y="175" font-size="16" font-weight="510" text-anchor="start" fill="#221f37" >B 服</text>
+<text x="233" y="175" font-size="14" font-weight="500" text-anchor="end" fill="#655e7c" >未安装</text>
+<rect x="13" y="202" width="246" height="56" rx="14" fill="#fff" />
+<g transform="translate(24 213)">
+<rect x="0" y="0" width="34" height="34" rx="10" fill="#d9f5ee" />
+<g transform="translate(5 4)">
+<path d="M4 5h16v16H4z M8 1v8M16 1v8M8 17v8M16 17v8M0 9h8M0 17h8M16 9h8M16 17h8" stroke="#007c72" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+</g>
+<text x="66" y="237" font-size="17" font-weight="630" text-anchor="start" fill="#221f37" >绝区零</text>
+<path d="M230 229l5 5l5 -5" stroke="#655e7c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<g transform="translate(322 32)">
+<rect x="0" y="0" width="316" height="286" rx="25" fill="url(#main)" stroke="#a897db" stroke-opacity=".7" stroke-width="1.4"/>
+<text x="21" y="42" font-size="24" font-weight="700" text-anchor="start" fill="#faf8ff" >原神</text>
+<text x="293" y="41" font-size="15" font-weight="550" text-anchor="end" fill="#d8c7ff" >切换游戏</text>
+<rect x="15" y="61" width="286" height="44" rx="12" fill="#3a3452" />
+<text x="30" y="90" font-size="17" font-weight="520" text-anchor="start" fill="#f0eafa" >官服</text>
+<path d="M268 81l5 5l5 -5" stroke="#d8c7ff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="15" y="116" width="286" height="92" rx="12" fill="#3a3452" />
+<text x="30" y="146" font-size="17" font-weight="600" text-anchor="start" fill="#f5efff" >渲染分辨率增强</text>
+<rect x="28" y="160" width="61" height="33" rx="9" fill="#494060" />
+<text x="58" y="182" font-size="16" font-weight="600" text-anchor="middle" fill="#ede7fe" >原版</text>
+<rect x="94" y="160" width="61" height="33" rx="9" fill="#494060" />
+<text x="124" y="182" font-size="16" font-weight="600" text-anchor="middle" fill="#ede7fe" >1K</text>
+<rect x="160" y="160" width="61" height="33" rx="9" fill="#cfbaff" />
+<text x="190" y="182" font-size="16" font-weight="600" text-anchor="middle" fill="#352151" >2K</text>
+<rect x="226" y="160" width="61" height="33" rx="9" fill="#494060" />
+<text x="256" y="182" font-size="16" font-weight="600" text-anchor="middle" fill="#ede7fe" >原生</text>
+<rect x="15" y="220" width="286" height="51" rx="12" fill="#3a3452" />
+<text x="30" y="252" font-size="17" font-weight="550" text-anchor="start" fill="#f5efff" >特效分辨率增强</text>
+<rect x="248" y="234" width="38" height="22" rx="11" fill="#b59af7" />
+<circle cx="275" cy="245" r="8" fill="#332357" />
+</g>
+<g transform="translate(656 39)">
+<rect x="0" y="0" width="272" height="272" rx="23" fill="url(#side)" stroke="#fff" stroke-opacity=".6"/>
+<text x="19" y="40" font-size="23" font-weight="720" text-anchor="start" fill="#221f37" >设置</text>
+<rect x="13" y="57" width="246" height="138" rx="14" fill="#fff" />
+<text x="27" y="86" font-size="16" font-weight="575" text-anchor="start" fill="#221f37" >主题风格</text>
+<text x="211" y="86" font-size="15" font-weight="510" text-anchor="end" fill="#655e7c" >极光</text>
+<path d="M227 79l5 5l5 -5" stroke="#655e7c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M28 103h216" stroke="#eeebf5" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="27" y="132" font-size="16" font-weight="575" text-anchor="start" fill="#221f37" >强调色</text>
+<text x="211" y="132" font-size="15" font-weight="510" text-anchor="end" fill="#655e7c" >默认</text>
+<path d="M227 125l5 5l5 -5" stroke="#655e7c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<circle cx="166" cy="126" r="7" fill="#a78bfa" />
+<path d="M28 149h216" stroke="#eeebf5" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<text x="27" y="178" font-size="16" font-weight="575" text-anchor="start" fill="#221f37" >明暗模式</text>
+<text x="211" y="178" font-size="15" font-weight="510" text-anchor="end" fill="#655e7c" >浅色</text>
+<path d="M227 171l5 5l5 -5" stroke="#655e7c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+<rect x="13" y="207" width="246" height="50" rx="14" fill="#fff" />
+<text x="27" y="236" font-size="16" font-weight="575" text-anchor="start" fill="#221f37" >语言</text>
+<text x="211" y="236" font-size="15" font-weight="510" text-anchor="end" fill="#655e7c" >简体中文</text>
+<path d="M227 229l5 5l5 -5" stroke="#655e7c" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+</g>
+<text x="480" y="339" font-size="13" font-weight="510" text-anchor="middle" fill="#dedaf6" letter-spacing="1">界面示意</text>
+</g>
+</svg>

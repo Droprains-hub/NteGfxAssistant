@@ -26,7 +26,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -39,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
@@ -56,6 +54,7 @@ fun Modifier.pressScale(
     scaleDown: Float = LocalNteFeatures.current.pressScale,
     onClick: (() -> Unit)? = null,
 ): Modifier {
+    if (onClick == null) return this
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -63,19 +62,16 @@ fun Modifier.pressScale(
         animationSpec = spring(dampingRatio = 0.44f, stiffness = 780f),
         label = "pressScale",
     )
-    var result: Modifier = this.graphicsLayer {
+    val result = this.graphicsLayer {
         scaleX = scale
         scaleY = scale
     }
-    if (onClick != null) {
-        result = result.clickable(
+    return result.clickable(
             interactionSource = interaction,
             indication = ripple(),
             enabled = enabled,
             onClick = onClick,
-        )
-    }
-    return result
+    )
 }
 
 /** 列表逐项浮现，index 越大入场越晚。 */
@@ -111,31 +107,31 @@ fun rememberCountUp(target: Int, duration: Int = 640): Int {
 
 /**
  * 极光主题的动态背景：底色渐变 + 五团游走光斑 + 两道光幕 + 暗角。
- * 光斑只用 offset() 改布局位置、不改绘制内容，因此每帧不会重建渐变着色器。
+ * 只在图层内读取动画值，避免每帧重组背景并重建渐变。
  */
 @Composable
 fun AuroraBackdrop(dark: Boolean, modifier: Modifier = Modifier) {
     val spec = LocalAuroraBackdrop.current
     val transition = rememberInfiniteTransition(label = "aurora")
-    val slow by transition.animateFloat(
+    val slow = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(23000, easing = LinearEasing), RepeatMode.Reverse),
         label = "slow",
     )
-    val mid by transition.animateFloat(
+    val mid = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing), RepeatMode.Reverse),
         label = "mid",
     )
-    val fast by transition.animateFloat(
+    val fast = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(10500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "fast",
     )
-    val drifts = listOf(slow, mid, fast, mid, slow)
+    val drifts = remember(slow, mid, fast) { listOf(slow, mid, fast, mid, slow) }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val w = maxWidth
@@ -150,14 +146,12 @@ fun AuroraBackdrop(dark: Boolean, modifier: Modifier = Modifier) {
         // 光幕：两道斜向长条，缓慢上下飘移
         Box(
             Modifier
-                .offset {
-                    IntOffset(
-                        x = (-w * 0.35f).roundToPx(),
-                        y = (h * (0.02f + 0.20f * mid)).roundToPx(),
-                    )
-                }
                 .size(width = w * 1.7f, height = h * 0.34f)
-                .graphicsLayer { rotationZ = -16f }
+                .graphicsLayer {
+                    translationX = -w.toPx() * 0.35f
+                    translationY = h.toPx() * (0.02f + 0.20f * mid.value)
+                    rotationZ = -16f
+                }
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -170,14 +164,12 @@ fun AuroraBackdrop(dark: Boolean, modifier: Modifier = Modifier) {
         )
         Box(
             Modifier
-                .offset {
-                    IntOffset(
-                        x = (-w * 0.25f).roundToPx(),
-                        y = (h * (0.42f + 0.18f * slow)).roundToPx(),
-                    )
-                }
                 .size(width = w * 1.7f, height = h * 0.26f)
-                .graphicsLayer { rotationZ = 12f }
+                .graphicsLayer {
+                    translationX = -w.toPx() * 0.25f
+                    translationY = h.toPx() * (0.42f + 0.18f * slow.value)
+                    rotationZ = 12f
+                }
                 .background(
                     Brush.verticalGradient(
                         listOf(
@@ -198,13 +190,13 @@ fun AuroraBackdrop(dark: Boolean, modifier: Modifier = Modifier) {
             val travel = w * 0.22f
             Box(
                 Modifier
-                    .offset {
-                        IntOffset(
-                            x = (w * anchorX[index] + travel * (drifts[index % drifts.size] - 0.5f) * 2f).roundToPx(),
-                            y = (h * anchorY[index] + travel * 0.7f * (drifts[(index + 2) % drifts.size] - 0.5f) * 2f).roundToPx(),
-                        )
-                    }
                     .size(diameter)
+                    .graphicsLayer {
+                        translationX = w.toPx() * anchorX[index] +
+                            travel.toPx() * (drifts[index % drifts.size].value - 0.5f) * 2f
+                        translationY = h.toPx() * anchorY[index] +
+                            travel.toPx() * (drifts[(index + 2) % drifts.size].value - 0.5f) * 1.4f
+                    }
                     .background(
                         Brush.radialGradient(
                             listOf(
@@ -225,8 +217,8 @@ fun AuroraBackdrop(dark: Boolean, modifier: Modifier = Modifier) {
                     Brush.radialGradient(
                         listOf(
                             Color.Transparent,
-                            spec.vignette.copy(alpha = if (dark) 0.40f else 0.28f),
-                            spec.vignette.copy(alpha = if (dark) 0.86f else 0.70f),
+                            spec.vignette.copy(alpha = if (dark) 0.20f else 0.28f),
+                            spec.vignette.copy(alpha = if (dark) 0.48f else 0.70f),
                         ),
                     ),
                 ),

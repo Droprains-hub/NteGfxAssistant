@@ -15,15 +15,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,37 +30,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.yunxi.ntegfx.core.lsp.EndfieldPreferences
-import com.yunxi.ntegfx.core.lsp.LspActivation
+import com.yunxi.ntegfx.core.lsp.EndfieldSettings
+import com.yunxi.ntegfx.core.lsp.readModuleSettings
 import com.yunxi.ntegfx.data.AzurFpsOptions
 import com.yunxi.ntegfx.data.EndfieldGraphics
+import com.yunxi.ntegfx.data.EndfieldDisplayOptions
 import com.yunxi.ntegfx.data.EndfieldOverlayPalette
 import com.yunxi.ntegfx.data.EndfieldResolution
 import com.yunxi.ntegfx.data.EndfieldRegion
 import com.yunxi.ntegfx.ui.AppViewModel
+import com.yunxi.ntegfx.ui.DiscardChangesDialog
 import com.yunxi.ntegfx.ui.LocalStrings
 import com.yunxi.ntegfx.ui.components.NteCard
 import com.yunxi.ntegfx.ui.components.NteChoiceButton
 import com.yunxi.ntegfx.ui.components.NteSwitch
-import com.yunxi.ntegfx.ui.components.PageTitle
 import com.yunxi.ntegfx.ui.theme.LocalNteDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun EndfieldConfigScreen(vm: AppViewModel) {
+internal fun EndfieldConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
     val strings = LocalStrings.current
     var showPicker by rememberSaveable { mutableStateOf(false) }
     val region = vm.endfieldRegion
     key(region) {
-        EndfieldRegionSettings(vm, region, onPickRegion = { showPicker = true })
+        EndfieldRegionSettings(vm, region, onSwitchGame, onPickRegion = { showPicker = true })
     }
     if (showPicker) {
         ServerPickerSheet(
@@ -75,7 +70,12 @@ internal fun EndfieldConfigScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onPickRegion: () -> Unit) {
+private fun EndfieldRegionSettings(
+    vm: AppViewModel,
+    region: EndfieldRegion,
+    onSwitchGame: () -> Unit,
+    onPickRegion: () -> Unit,
+) {
     val strings = LocalStrings.current
     fun label(zh: String, en: String) = if (strings.english) en else zh
 
@@ -91,49 +91,34 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
         onAccent = scheme.onPrimary.toArgb(),
     )
     val dimensions = LocalNteDimens.current
-    val context = LocalContext.current
-    val service by EndfieldPreferences.service.collectAsState()
+    val service = vm.lsp?.service
+    val framework = vm.frameworkName
     val scope = rememberCoroutineScope()
     var fps by rememberSaveable { mutableStateOf(0) }
     var custom by rememberSaveable { mutableStateOf(false) }
     var customValue by rememberSaveable { mutableStateOf("") }
-    var saved by remember { mutableStateOf<Int?>(null) }
+    var resolutionName by rememberSaveable { mutableStateOf(EndfieldResolution.ORIGINAL.name) }
+    var antiDither by rememberSaveable { mutableStateOf(false) }
+    var hideUid by rememberSaveable { mutableStateOf(false) }
+    var desktopUi by rememberSaveable { mutableStateOf(false) }
+    var saved by remember { mutableStateOf<EndfieldSettings?>(null) }
     var saving by remember { mutableStateOf(false) }
     var liveFps by remember { mutableStateOf(false) }
     var savingLiveFps by remember { mutableStateOf(false) }
-    var scopeConfirmed by remember { mutableStateOf<Boolean?>(null) }
-    var scopeChecked by remember { mutableStateOf(false) }
+    val scopeConfirmed = vm.lsp?.authorized
+    val scopeChecked = vm.lsp != null
     var status by remember { mutableStateOf("") }
+    var pendingNavigation by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var scopeRefresh by remember { mutableIntStateOf(0) }
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) scopeRefresh++
-        }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(service, scopeRefresh, vm.root.granted) {
-        val connected = service
-        scopeConfirmed = null
-        scopeChecked = false
-        if (connected == null) return@LaunchedEffect
-        scopeConfirmed = withContext(Dispatchers.IO) {
-            val configured = runCatching { connected.scope }.getOrNull()
-            if (configured?.contains(region.pkg) == true) {
-                true
-            } else {
-                val db = if (vm.root.granted) runCatching { LspActivation.detect(context, region.pkg) }.getOrNull()
-                    else null
-                when {
-                    db?.viaDb == true -> db.enabled && db.scoped
-                    !configured.isNullOrEmpty() -> false
-                    else -> null
-                }
-            }
-        }
-        scopeChecked = true
+    fun restoreDraft(state: EndfieldSettings) {
+        fps = state.fps
+        custom = fps != 0 && fps !in EndfieldGraphics.fpsPresets
+        customValue = if (custom) fps.toString() else ""
+        resolutionName = state.display.resolution.name
+        antiDither = state.display.antiDither
+        hideUid = state.display.hideUid
+        desktopUi = state.display.desktopUi
+        status = ""
     }
 
     LaunchedEffect(service) {
@@ -141,46 +126,52 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
         saved = null
         if (connected == null) return@LaunchedEffect
         val state = withContext(Dispatchers.IO) {
-            runCatching { EndfieldPreferences.read(connected, region) }.getOrNull()
+            runCatching { readModuleSettings { EndfieldPreferences.read(connected, region) } }.getOrNull()
         }
         if (state == null) {
             status = label("读取模块设置失败", "Could not read module settings")
             return@LaunchedEffect
         }
-        val savedFps = state.fps
         liveFps = state.liveFps
-        fps = savedFps
-        custom = fps != 0 && fps !in EndfieldGraphics.fpsPresets
-        customValue = if (custom) fps.toString() else ""
-        saved = savedFps
-        status = ""
+        restoreDraft(state)
+        saved = state
     }
 
     val targetFps = if (custom) customValue.toIntOrNull()?.takeIf(AzurFpsOptions::isValid) else fps
+    val display = EndfieldDisplayOptions(EndfieldResolution.read(resolutionName), antiDither, desktopUi, hideUid)
+    val hasChanges = saved?.let { it.fps != targetFps || it.display != display } == true
     val installedVersion = vm.snapshot?.takeIf { it.channel == vm.channel }?.gameVersion
+    val canNavigate = !saving && !savingLiveFps
+
+    fun navigate(action: () -> Unit) {
+        if (!canNavigate) return
+        val hasDraft = saved == null && (targetFps != 0 || display != EndfieldDisplayOptions())
+        if (hasChanges || hasDraft) pendingNavigation = action else action()
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = dimensions.pagePadding, vertical = 26.dp),
         verticalArrangement = Arrangement.spacedBy(dimensions.cardGap),
     ) {
-        PageTitle(strings.channelName(vm.channel))
-        NteCard(onClick = onPickRegion) {
+        ConfigPageTitle(strings.channelName(vm.channel), canNavigate, { navigate(onSwitchGame) })
+        NteCard(onClick = if (canNavigate) ({ navigate(onPickRegion) }) else null) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (strings.english) region.labelEn else region.labelZh,
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleSmall,
                 )
-                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = strings.serverPicker)
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = strings.display(strings.serverPicker))
             }
         }
         /* Only surface a problem; a healthy module needs no banner. */
         val hint = when {
-            service == null -> label("请在 LSPosed 中启用画质助手", "Enable the assistant in LSPosed")
             !scopeChecked -> null
-            scopeConfirmed == false -> label("请在 LSPosed 作用域中勾选当前渠道", "Select this client in the LSPosed scope")
-            scopeConfirmed == null -> label("作用域未确认，请在 LSPosed 检查当前渠道", "Check this client in the LSPosed scope")
+            service == null && vm.lspActive -> strings.moduleServiceMissing(framework)
+            service == null -> label("请在 $framework 中启用画质助手", "Enable the assistant in $framework")
+            scopeConfirmed == false -> label("请在 $framework 作用域中勾选当前渠道", "Select this client in the $framework scope")
+            scopeConfirmed == null -> label("作用域未确认，请在 $framework 检查当前渠道", "Check this client in the $framework scope")
             installedVersion != null && installedVersion != "1.7.2" ->
                 label("当前适配终末地 1.7.2", "Supports Endfield 1.7.2")
             else -> null
@@ -192,22 +183,21 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
         }
         NteCard {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(label("帧率上限", "Frame rate limit"), style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EndfieldGraphics.fpsPresets.forEach { value ->
-                        NteChoiceButton(value.toString(), !custom && fps == value, Modifier.weight(1f)) {
-                            fps = value
-                            custom = false
-                            status = ""
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NteChoiceButton(label("自定义", "Custom"), custom, Modifier.fillMaxWidth()) {
+                Text(strings.frameRate, style = MaterialTheme.typography.titleSmall)
+                FrameRateChoices(
+                    presets = EndfieldGraphics.fpsPresets,
+                    current = fps,
+                    custom = custom,
+                    onPreset = { value ->
+                        fps = value
+                        custom = false
+                        status = ""
+                    },
+                    onCustom = {
                         custom = true
                         status = ""
-                    }
-                }
+                    },
+                )
                 if (custom) {
                     OutlinedTextField(
                         value = customValue,
@@ -223,7 +213,6 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
                         isError = customValue.isNotEmpty() && targetFps == null,
                     )
                 }
-                UnityFrameRateHint(targetFps)
             }
         }
         NteCard {
@@ -251,7 +240,7 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
                                     }.getOrDefault(false)
                                 }
                                 if (ok) liveFps = enabled
-                                status = if (ok) "" else label("保存失败，请检查 LSPosed", "Save failed. Check LSPosed.")
+                                status = if (ok) "" else label("保存失败，请检查 $framework", "Save failed. Check $framework.")
                             } finally {
                                 savingLiveFps = false
                             }
@@ -260,6 +249,54 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
                 )
             }
         }
+        NteCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(label("渲染分辨率（实验）", "Render resolution (experimental)"), style = MaterialTheme.typography.titleSmall)
+                listOf(
+                    listOf(EndfieldResolution.ORIGINAL, EndfieldResolution.NATIVE),
+                    listOf(EndfieldResolution.K1, EndfieldResolution.K2, EndfieldResolution.K3),
+                ).forEach { presets ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        presets.forEach { value ->
+                            val name = when (value) {
+                                EndfieldResolution.ORIGINAL -> label("原版", "Game default")
+                                EndfieldResolution.NATIVE -> label("设备原生", "Device native")
+                                else -> value.label
+                            }
+                            NteChoiceButton(name, display.resolution == value, Modifier.weight(1f)) {
+                                resolutionName = value.name
+                                status = ""
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        EndfieldDisplaySwitch(
+            title = label("反虚化", "Disable near-camera fade"),
+            checked = antiDither,
+            onChange = {
+                antiDither = it
+                status = ""
+            },
+        )
+        EndfieldDisplaySwitch(
+            title = label("PC 端 UI", "PC layout"),
+            description = label("开启后部分触屏按钮会隐藏，请准备键鼠", "Some touch buttons are hidden. Have a keyboard and mouse available."),
+            checked = desktopUi,
+            onChange = {
+                desktopUi = it
+                status = ""
+            },
+        )
+        EndfieldDisplaySwitch(
+            title = label("隐藏 UID", "Hide UID"),
+            checked = hideUid,
+            onChange = {
+                hideUid = it
+                status = ""
+            },
+        )
         Button(
             onClick = {
                 val connected = service ?: return@Button
@@ -273,13 +310,13 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
                                     connected,
                                     region,
                                     requestedFps,
-                                    EndfieldResolution.ORIGINAL,
+                                    display,
                                 )
                             }.getOrDefault(false)
                         }
-                        if (ok) saved = requestedFps
+                        if (ok) saved = EndfieldSettings(requestedFps, display, liveFps)
                         status = if (ok) label("已保存，游戏加载模块后应用", "Saved. The game applies it when the module is loaded.")
-                            else label("保存失败，请检查 LSPosed", "Save failed. Check LSPosed.")
+                            else label("保存失败，请检查 $framework", "Save failed. Check $framework.")
                     } finally {
                         saving = false
                     }
@@ -287,15 +324,19 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
             },
             modifier = Modifier.fillMaxWidth(),
             enabled = scopeChecked && scopeConfirmed != false && saved != null && targetFps != null &&
-                saved != targetFps && !saving,
+                hasChanges && !saving,
         ) {
             Text(label("保存设置", "Save settings"))
         }
-        if (fps != 0 || custom) {
+        if (fps != 0 || custom || display != EndfieldDisplayOptions()) {
             TextButton(
                 onClick = {
                     fps = 0
                     custom = false
+                    resolutionName = EndfieldResolution.ORIGINAL.name
+                    antiDither = false
+                    hideUid = false
+                    desktopUi = false
                     status = ""
                 },
                 enabled = !saving,
@@ -306,6 +347,37 @@ private fun EndfieldRegionSettings(vm: AppViewModel, region: EndfieldRegion, onP
         if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
         if (vm.canLaunchGame) {
             NteChoiceButton(strings.launchGame, false, Modifier.fillMaxWidth()) { vm.launchGame() }
+        }
+    }
+
+    pendingNavigation?.let { action ->
+        DiscardChangesDialog(
+            message = strings.discardEditsPrompt,
+            onDismiss = { pendingNavigation = null },
+            onDiscard = {
+                restoreDraft(saved ?: EndfieldSettings(0, EndfieldDisplayOptions(), liveFps))
+                pendingNavigation = null
+                action()
+            },
+        )
+    }
+}
+
+@Composable
+private fun EndfieldDisplaySwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit, description: String? = null) {
+    NteCard {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                if (description != null) {
+                    Text(description, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            NteSwitch(checked = checked, onCheckedChange = onChange)
         }
     }
 }

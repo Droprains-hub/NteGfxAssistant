@@ -1,12 +1,17 @@
 package com.yunxi.ntegfx.ui.components
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 internal val LocalTabletLayout = staticCompositionLocalOf { false }
@@ -41,6 +46,36 @@ internal fun AdaptiveColumns(
                 second.placeRelative(firstWidth + columnGap, 0)
             } else {
                 second.placeRelative(0, first.height + columnGap)
+            }
+        }
+    }
+}
+
+/** 配置页按侧栏、页边距以外的实际可用宽度分栏。 */
+internal fun configColumnCount(width: Dp, fontScale: Float, tablet: Boolean): Int {
+    if (!tablet) return 1
+    val minimum = 316.dp * fontScale.coerceAtLeast(1f)
+    return when {
+        width >= minimum * 3 + 40.dp -> 3
+        width >= minimum * 2 + 20.dp -> 2
+        else -> 1
+    }
+}
+
+@Composable
+internal fun ConfigColumns(
+    maxColumns: Int = 3,
+    gap: Dp = 20.dp,
+    content: @Composable (column: Int, count: Int) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val count = configColumnCount(maxWidth, LocalDensity.current.fontScale, LocalTabletLayout.current)
+            .coerceAtMost(maxColumns)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            repeat(count) { column ->
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(gap)) {
+                    content(column, count)
+                }
             }
         }
     }

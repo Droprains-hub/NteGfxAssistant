@@ -1,17 +1,15 @@
 package com.yunxi.ntegfx.ui
 
-import android.Manifest
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.yunxi.ntegfx.ui.config.WuwaScreen
+import com.yunxi.ntegfx.ui.config.GameVersionScope
 import android.app.Activity
+import com.yunxi.ntegfx.R
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.pm.PackageManager
-import android.os.Build
-import android.os.SystemClock
-import android.widget.Toast
-import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -64,24 +62,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -93,21 +86,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yunxi.ntegfx.BuildConfig
-import com.yunxi.ntegfx.core.diagnostics.DiagnosticCaptureService
+import com.yunxi.ntegfx.core.lsp.XposedServices
 import com.yunxi.ntegfx.core.prefs.Language
 import com.yunxi.ntegfx.core.prefs.ThemeStyle
 import com.yunxi.ntegfx.ui.config.ConfigScreen
+import com.yunxi.ntegfx.ui.config.GameSelectionScreen
 import com.yunxi.ntegfx.ui.config.GameSettingsScreen
 import com.yunxi.ntegfx.ui.components.LocalTabletLayout
 import com.yunxi.ntegfx.ui.home.HomeScreen
@@ -123,39 +115,33 @@ import com.yunxi.ntegfx.ui.theme.NteTheme
 import com.yunxi.ntegfx.ui.theme.resolveDarkMode
 import kotlinx.coroutines.delay
 import java.util.Locale
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.yunxi.ntegfx.core.net.UpdateCheck
-import com.yunxi.ntegfx.ui.text.MarkdownText
 import androidx.compose.material3.Button
 import androidx.compose.material3.Surface
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Refresh
 
 val LocalStrings = staticCompositionLocalOf { UiStrings(false) }
 
 enum class Tab { HOME, CONFIG, GAME, SETTINGS }
 
-private data class DiagnosticRequest(val targetPkg: String, val appState: String, val feedback: String)
+private enum class GameTab {
+    HIDDEN, DISABLED, ENABLED;
 
-private val diagnosticRequestSaver = listSaver<DiagnosticRequest?, String>(
-    save = { request -> request?.let { listOf(it.targetPkg, it.appState, it.feedback) }.orEmpty() },
-    restore = { values -> DiagnosticRequest(values[0], values[1], values[2]) },
-)
+    fun allows(target: Tab) = target != Tab.GAME || this == ENABLED
+}
 
 @Composable
 fun buildStrings(language: Language): UiStrings {
     val configuration = LocalConfiguration.current
     val english = when (language) {
         Language.EN -> true
-        Language.ZH -> false
+        Language.ZH, Language.KAOMOJI -> false
         Language.SYSTEM -> !Locale.getDefault().language.startsWith("zh")
     }
-    return remember(language, configuration.locales) { UiStrings(english) }
+    return remember(language, configuration.locales) { UiStrings(english, kaomoji = language == Language.KAOMOJI) }
 }
 
 @Composable
@@ -223,77 +209,31 @@ fun NteApp(vm: AppViewModel = viewModel()) {    val settings = vm.settings
                 ) {
                     MainScaffold(vm)
                 }
-                GlobalPrompts(vm)
             }
         }
     }
 }
 
 @Composable
-private fun GlobalPrompts(vm: AppViewModel) {
+private fun GlobalPrompts(vm: AppViewModel, showingGamePicker: Boolean) {
     val strings = LocalStrings.current
-    val context = LocalContext.current
-    val update = vm.updateState
-
-    // 更新优先于公告：两者同时到达只弹一个，避免叠层
-    if (update is UpdateCheck.Available) {
-        val info = update.info
+    if (showingGamePicker && vm.releaseNotesPending) {
         PromoDialog(
-            icon = Icons.Filled.Refresh,
-            title = strings.updateAvailable,
-            subtitle = "v${info.versionName}",
-            primaryText = strings.updateGoDownload,
-            onPrimary = { launchUrl(context, info.url) },
-            secondaryText = if (info.forced) null else strings.updateLater,
-            onSecondary = if (info.forced) null else ({ vm.consumeUpdate() }),
-            dismissible = !info.forced,
-            onDismiss = { vm.consumeUpdate() },
+            icon = Icons.Filled.Info,
+            title = BuildConfig.RELEASE_NOTES.substringBefore('\n'),
+            subtitle = null,
+            primaryText = strings.gotIt,
+            onPrimary = vm::markReleaseRead,
+            dismissible = true,
+            onDismiss = vm::markReleaseRead,
         ) {
-            MarkdownText(info.changelog)
-        }
-        return
-    }
-
-    val notice = vm.announcement
-    val unseen = notice != null && notice.id != vm.seenAnnouncementId
-
-    // 冷启动时首页还在铺首帧，公告立刻盖上来会显得很冲；
-    // 稍等一拍再淡入，视觉上有先后顺序。
-    var ready by remember(notice?.id, vm.seenAnnouncementId) { mutableStateOf(false) }
-    LaunchedEffect(notice?.id, vm.seenAnnouncementId) {
-        if (notice != null && notice.id != vm.seenAnnouncementId) {
-            kotlinx.coroutines.delay(450)
-            ready = true
-        } else {
-            ready = false
-        }
-    }
-
-    if (unseen && ready && notice != null) {
-        run {
-            val close = { vm.markAnnouncementSeen(notice.id) }
-            PromoDialog(
-                icon = Icons.Filled.Info,
-                title = notice.title,
-                subtitle = null,
-                primaryText = notice.buttonText ?: strings.gotIt,
-                onPrimary = {
-                    vm.markAnnouncementSeen(notice.id)
-                    notice.url?.let { launchUrl(context, it) }
-                },
-                secondaryText = if (notice.forced) null else strings.gotIt,
-                onSecondary = if (notice.forced) null else close,
-                dismissible = !notice.forced,
-                onDismiss = close,
-            ) {
-                MarkdownText(notice.body)
-            }
+            Text(BuildConfig.RELEASE_NOTES.substringAfter('\n'), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
 
 /**
- * 推送类弹窗的统一样式：圆角卡片 + 圆形图标 + 标题区 + 可滚动正文 + 主次按钮。
+ * 本地版本说明弹窗。
  * 替代 Material 默认 AlertDialog，避免长标题挤压正文、按钮散落两角。
  * 入场/退场动画由 [NteAnimatedDialog] 统一驱动，所有关闭路径先播退场再执行动作。
  */
@@ -352,6 +292,7 @@ private fun PromoDialog(
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .heightIn(max = 300.dp)
                         .verticalScroll(rememberScrollState()),
                 ) { body() }
@@ -379,69 +320,55 @@ private fun PromoDialog(
     }
 }
 
-private fun launchUrl(context: Context, url: String) {
-    if (url.isBlank()) return
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-}
-
 @Composable
 private fun MainScaffold(vm: AppViewModel) {
     val strings = LocalStrings.current
     val features = LocalNteFeatures.current
-    val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var tab by rememberSaveable { mutableStateOf(Tab.CONFIG) }
+    var switchingGame by rememberSaveable { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val showingGamePicker = !vm.hasSelectedGame || switchingGame
+    GlobalPrompts(vm, showingGamePicker)
+    LaunchedEffect(lifecycle, vm.activePackage, vm.hasSelectedGame) {
+        if (vm.hasSelectedGame) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            XposedServices.bound.collect { vm.refreshLsp() }
+        }
+    }
+    if (vm.isSilver) {
+        com.yunxi.ntegfx.silver.SilverMenuRootSync(vm.root.granted, vm.checking, vm.lsp?.service)
+    }
+    if (vm.isWuwa || vm.isSilver) {
+        LaunchedEffect(lifecycle, vm.activePackage) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.refresh() }
+        }
+    }
+    if (showingGamePicker) {
+        GameSelectionScreen(
+            vm = vm,
+            onSelect = { pkg ->
+                if (vm.selectGameServer(pkg)) {
+                    tab = Tab.CONFIG
+                    switchingGame = false
+                    true
+                } else false
+            },
+            onBack = if (vm.hasSelectedGame) ({ switchingGame = false }) else null,
+        )
+        return
+    }
+
     var pendingTab by rememberSaveable { mutableStateOf<Tab?>(null) }
+    var pendingGameSwitch by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
 
-    // ---------------------------------------------------------- 隐藏诊断日志入口
-    // 设置 Tab 在 5 秒内连点 7 次触发；普通单击设置页也会计数一次，正常使用不会误触。
-    var diagTapCount by remember { mutableIntStateOf(0) }
-    var diagTapFirstAt by remember { mutableLongStateOf(0L) }
-    var showDiagnosticFeedback by rememberSaveable { mutableStateOf(false) }
-    var diagnosticFeedback by rememberSaveable { mutableStateOf("") }
-    var pendingDiagnostic by rememberSaveable(stateSaver = diagnosticRequestSaver) {
-        mutableStateOf<DiagnosticRequest?>(null)
-    }
-    val diagnosticStatus by DiagnosticCaptureService.status.collectAsState()
-
-    fun startDiagnosticCapture(request: DiagnosticRequest) {
-        runCatching {
-            DiagnosticCaptureService.start(context, request.targetPkg, request.appState, request.feedback)
-        }.onFailure {
-            Toast.makeText(context, strings.diagnosticStartFailed, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    val diagNotificationPermission = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) {
-        val request = pendingDiagnostic
-        pendingDiagnostic = null
-        if (request != null) startDiagnosticCapture(request)
-    }
-
-    fun recordSettingsTap() {
-        val now = SystemClock.elapsedRealtime()
-        if (diagTapFirstAt == 0L || now - diagTapFirstAt > 5_000L) {
-            diagTapFirstAt = now
-            diagTapCount = 1
-            return
-        }
-        diagTapCount += 1
-        if (diagTapCount < 7) return
-        diagTapCount = 0
-        diagTapFirstAt = 0L
-        if (DiagnosticCaptureService.status.value == DiagnosticCaptureService.Status.IDLE &&
-            pendingDiagnostic == null
-        ) {
-            showDiagnosticFeedback = true
-        }
+    val gameTab = when {
+        vm.isSilver -> GameTab.DISABLED
+        !vm.isWuwa && vm.channel.usesIni -> GameTab.ENABLED
+        else -> GameTab.HIDDEN
     }
 
     fun switchTo(target: Tab) {
-        if (target == tab) return
+        if (target == tab || !gameTab.allows(target)) return
         if ((tab == Tab.CONFIG || tab == Tab.GAME) && vm.dirtyCount > 0) {
             pendingTab = target
         } else {
@@ -451,26 +378,16 @@ private fun MainScaffold(vm: AppViewModel) {
 
     BackHandler(enabled = tab != Tab.HOME) { switchTo(Tab.HOME) }
 
-    // 「游戏设置」只属于异环；切到蓝色星原/星布谷地时自动离开并禁用入口。
-    val gameTabEnabled = vm.channel.usesIni
-    LaunchedEffect(vm.channel) {
-        if (tab == Tab.GAME && !vm.channel.usesIni) tab = Tab.CONFIG
+    LaunchedEffect(gameTab, tab) {
+        if (!gameTab.allows(tab)) tab = Tab.CONFIG
+        if (pendingTab == Tab.GAME && !gameTab.allows(Tab.GAME)) pendingTab = null
     }
 
     LaunchedEffect(vm.message) {
         val msg = vm.message
         if (!msg.isNullOrBlank()) {
-            snackbar.showSnackbar(msg)
+            snackbar.showSnackbar(strings.display(msg))
             vm.consumeMessage()
-        }
-    }
-
-    fun selectTab(target: Tab) {
-        if (target == Tab.SETTINGS) recordSettingsTap()
-        if (target == Tab.GAME && !vm.channel.usesIni) {
-            Toast.makeText(context, strings.gameTabUnsupported, Toast.LENGTH_SHORT).show()
-        } else {
-            switchTo(target)
         }
     }
 
@@ -486,18 +403,19 @@ private fun MainScaffold(vm: AppViewModel) {
         ) {
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbar) },
+                contentColor = MaterialTheme.colorScheme.onBackground,
                 containerColor = if (features.backdrop == BackdropStyle.AURORA) {
                     Color.Transparent
                 } else {
                     MaterialTheme.colorScheme.background
                 },
                 bottomBar = {
-                    if (!tablet) NteBottomBar(tab, gameTabEnabled, ::selectTab)
+                    if (!tablet) NteBottomBar(tab, gameTab, ::switchTo)
                 },
             ) { padding ->
                 Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                     if (tablet) {
-                        NteSidebar(tab, gameTabEnabled, wideSidebar, vm.launcherIcon.artwork, ::selectTab)
+                        NteSidebar(tab, gameTab, wideSidebar, ::switchTo)
                     }
 
                     Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
@@ -517,14 +435,30 @@ private fun MainScaffold(vm: AppViewModel) {
                             },
                             label = "tab",
                         ) { current ->
-                            val narrowConfig = tablet && current == Tab.CONFIG && !vm.channel.usesIni
+                            val narrowConfig = tablet && current == Tab.CONFIG && gameTab == GameTab.HIDDEN && !vm.isWuwa
+                            val page = when {
+                                narrowConfig -> Modifier.widthIn(max = 720.dp).fillMaxSize()
+                                else -> Modifier.fillMaxSize()
+                            }
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                                Box(if (narrowConfig) Modifier.widthIn(max = 720.dp).fillMaxSize() else Modifier.fillMaxSize()) {
+                                GameVersionScope(vm, page) {
                                     when (current) {
                                         Tab.HOME -> HomeScreen(vm, onOpenConfig = { switchTo(Tab.CONFIG) })
-                                        Tab.CONFIG -> ConfigScreen(vm)
-                                        Tab.GAME -> GameSettingsScreen(vm)
-                                        Tab.SETTINGS -> SettingsScreen(vm, diagnosticStatus)
+                                        Tab.CONFIG -> if (vm.isSilver) {
+                                            com.yunxi.ntegfx.silver.SilverScreen(vm, gamePage = false) {
+                                                if (vm.dirtyCount > 0) pendingGameSwitch = true
+                                                else switchingGame = true
+                                            }
+                                        } else if (vm.isWuwa) {
+                                            WuwaScreen(vm) { switchingGame = true }
+                                        } else ConfigScreen(vm, onSwitchGame = {
+                                            if (vm.canSwitchGame) {
+                                                if (vm.dirtyCount > 0) pendingGameSwitch = true
+                                                else switchingGame = true
+                                            }
+                                        })
+                                        Tab.GAME -> if (gameTab.allows(Tab.GAME)) GameSettingsScreen(vm)
+                                        Tab.SETTINGS -> SettingsScreen(vm)
                                     }
                                 }
                             }
@@ -536,87 +470,51 @@ private fun MainScaffold(vm: AppViewModel) {
     }
 
     val pending = pendingTab
-    if (pending != null) {
-        AlertDialog(
-            onDismissRequest = { pendingTab = null },
-            title = { Text(strings.unsavedTitle) },
-            text = { Text(strings.undoChangesTitle.format(vm.dirtyCount)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.resetEditing()
-                    tab = pending
-                    pendingTab = null
-                }) { Text(strings.discard) }
+    if (pending != null || pendingGameSwitch) {
+        DiscardChangesDialog(
+            message = strings.undoChangesTitle.format(vm.dirtyCount),
+            onDismiss = {
+                pendingTab = null
+                pendingGameSwitch = false
             },
-            dismissButton = {
-                TextButton(onClick = { pendingTab = null }) { Text(strings.keepEditing) }
+            onDiscard = {
+                vm.resetEditing()
+                if (pending != null && gameTab.allows(pending)) tab = pending
+                if (pendingGameSwitch) switchingGame = true
+                pendingTab = null
+                pendingGameSwitch = false
             },
-        )
-    }
-
-    if (showDiagnosticFeedback && pending == null) {
-        fun dismissFeedback() {
-            showDiagnosticFeedback = false
-            diagnosticFeedback = ""
-        }
-        AlertDialog(
-            onDismissRequest = {},
-            properties = DialogProperties(
-                dismissOnBackPress = false,
-                dismissOnClickOutside = false,
-            ),
-            title = { Text(strings.diagnosticFeedbackTitle) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(strings.diagnosticFeedbackHint)
-                    OutlinedTextField(
-                        value = diagnosticFeedback,
-                        onValueChange = { diagnosticFeedback = it.take(4_000) },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3,
-                        maxLines = 6,
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = diagnosticFeedback.isNotBlank(),
-                    onClick = {
-                        val request = DiagnosticRequest(vm.currentPkg, vm.deviceSummary(), diagnosticFeedback)
-                        dismissFeedback()
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                            PackageManager.PERMISSION_GRANTED
-                        ) {
-                            pendingDiagnostic = request
-                            diagNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            startDiagnosticCapture(request)
-                        }
-                    },
-                ) { Text(strings.next) }
-            },
-            dismissButton = { TextButton(onClick = { dismissFeedback() }) { Text(strings.close) } },
         )
     }
 }
 
 @Composable
-private fun tabItems() = with(LocalStrings.current) {
+internal fun DiscardChangesDialog(message: String, onDismiss: () -> Unit, onDiscard: () -> Unit) {
+    val strings = LocalStrings.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(strings.unsavedTitle) },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onDiscard) { Text(strings.discard) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.keepEditing) } },
+    )
+}
+
+@Composable
+private fun tabItems(gameTab: GameTab) = with(LocalStrings.current) {
     listOf(
         Triple(Tab.HOME, tabHome, Icons.Filled.Home),
         Triple(Tab.CONFIG, tabConfig, Icons.Filled.Build),
         Triple(Tab.GAME, tabGameSettings, Icons.Filled.PlayArrow),
         Triple(Tab.SETTINGS, tabSettings, Icons.Filled.Settings),
-    )
+    ).filter { gameTab != GameTab.HIDDEN || it.first != Tab.GAME }
 }
 
 @Composable
 private fun NteSidebar(
     current: Tab,
-    gameEnabled: Boolean,
+    gameTab: GameTab,
     expanded: Boolean,
-    @DrawableRes iconRes: Int,
     onSelect: (Tab) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -638,7 +536,7 @@ private fun NteSidebar(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Image(
-                painter = painterResource(iconRes),
+                painter = painterResource(R.drawable.app_icon_cat),
                 contentDescription = null,
                 modifier = Modifier
                     .size(48.dp)
@@ -649,10 +547,11 @@ private fun NteSidebar(
                 modifier = Modifier.selectableGroup(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                tabItems().forEach { (target, label, icon) ->
-                    val selected = target == current
+                tabItems(gameTab).forEach { (target, label, icon) ->
+                    val enabled = gameTab.allows(target)
+                    val selected = enabled && target == current
                     val tint = when {
-                        target == Tab.GAME && !gameEnabled -> colors.onSurfaceVariant.copy(alpha = 0.38f)
+                        !enabled -> colors.onSurface.copy(alpha = 0.38f)
                         selected -> colors.onPrimaryContainer
                         else -> colors.onSurfaceVariant
                     }
@@ -660,7 +559,7 @@ private fun NteSidebar(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(17.dp))
                         .background(if (selected) colors.primaryContainer else Color.Transparent)
-                        .selectable(selected = selected, role = Role.Tab, onClick = { onSelect(target) })
+                        .selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = { onSelect(target) })
                     if (expanded) {
                         Row(
                             itemModifier.heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 10.dp),
@@ -694,12 +593,12 @@ private fun NteSidebar(
 @Composable
 private fun NteBottomBar(
     current: Tab,
-    gameEnabled: Boolean,
+    gameTab: GameTab,
     onSelect: (Tab) -> Unit,
 ) {
     val style = LocalNteStyle.current
     val features = LocalNteFeatures.current
-    val items = tabItems()
+    val items = tabItems(gameTab)
 
     if (style == ThemeStyle.MD3) {
         NavigationBar(
@@ -707,24 +606,19 @@ private fun NteBottomBar(
             tonalElevation = 0.dp,
         ) {
             items.forEach { (target, label, icon) ->
-                val selected = current == target
-                val enabled = target != Tab.GAME || gameEnabled
-                val muted = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                val enabled = gameTab.allows(target)
                 NavigationBarItem(
-                    selected = selected,
+                    enabled = enabled,
+                    selected = enabled && current == target,
                     onClick = { onSelect(target) },
-                    icon = { Icon(icon, contentDescription = label) },
+                    icon = { Icon(icon, contentDescription = LocalStrings.current.display(label)) },
                     label = { Text(label) },
                     colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = if (enabled) MaterialTheme.colorScheme.onPrimaryContainer else muted,
-                        selectedTextColor = if (enabled) MaterialTheme.colorScheme.primary else muted,
-                        unselectedIconColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else muted,
-                        unselectedTextColor = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else muted,
-                        indicatorColor = if (enabled) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            Color.Transparent
-                        },
+                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
                     ),
                 )
             }
@@ -785,8 +679,8 @@ private fun NteBottomBar(
                     NteTabItem(
                         label = label,
                         icon = icon,
-                        selected = current == target,
-                        enabled = target != Tab.GAME || gameEnabled,
+                        enabled = gameTab.allows(target),
+                        selected = gameTab.allows(target) && current == target,
                         modifier = Modifier.weight(1f),
                         onClick = { onSelect(target) },
                     )
@@ -800,8 +694,8 @@ private fun NteBottomBar(
 private fun NteTabItem(
     label: String,
     icon: ImageVector,
+    enabled: Boolean,
     selected: Boolean,
-    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -809,7 +703,7 @@ private fun NteTabItem(
     val interaction = remember { MutableInteractionSource() }
     val tint by animateColorAsState(
         targetValue = when {
-            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
             selected -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurfaceVariant
         },
@@ -817,7 +711,7 @@ private fun NteTabItem(
         label = "tabTint",
     )
     val indicator by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (selected && enabled) 1f else 0f,
+        targetValue = if (selected) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.55f, stiffness = 620f),
         label = "tabIndicator",
     )
@@ -836,7 +730,7 @@ private fun NteTabItem(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
-            .clickable(interactionSource = interaction, indication = ripple(bounded = false), onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = interaction, indication = ripple(bounded = false), onClick = onClick)
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -870,7 +764,7 @@ private fun NteTabItem(
             )
             Icon(
                 icon,
-                contentDescription = label,
+                contentDescription = LocalStrings.current.display(label),
                 tint = tint,
                 modifier = Modifier
                     .size(21.dp)

@@ -2,7 +2,7 @@ package com.yunxi.ntegfx.core.config
 
 import com.yunxi.ntegfx.data.ConfigState
 
-/** 规格 3.4：Base64 密文特征判定，完全不依赖哈希库与云端。 */
+/** 仅识别可直接解析的 INI 文本。 */
 object ConfigClassifier {
 
     private val sectionRegex = Regex("""(?m)^[ \t]*\[[^\]]+]""")
@@ -15,18 +15,16 @@ object ConfigClassifier {
         val hasEntry = entryRegex.containsMatchIn(text)
         if (hasSection && hasEntry) return ConfigState.APPLIED
 
-        val compact = text.filterNot { it.isWhitespace() }
-        if (compact.isEmpty()) return ConfigState.NOT_INITIALIZED
-
-        val base64Count = compact.count { it.isLetterOrDigit() || it == '+' || it == '/' || it == '=' }
-        val ratio = base64Count.toDouble() / compact.length
-        val hasMarker = text.contains('+') || text.contains('/') ||
-            Regex("""=[ \t]*(\r?\n|$)""").containsMatchIn(text)
-
-        return if (!hasSection && ratio >= 0.95 && hasMarker) ConfigState.ORIGINAL else ConfigState.UNKNOWN
+        return ConfigState.UNKNOWN
     }
 
     fun isPlainText(text: String?): Boolean = classify(text) == ConfigState.APPLIED
+
+    fun initializationState(game: String?, device: String?, engine: String?): ConfigState = when {
+        !isInitialized(game, device, engine) -> ConfigState.NOT_INITIALIZED
+        engine?.contains(ConfigSchema.KEY_MARKER) == true -> ConfigState.APPLIED
+        else -> ConfigState.ORIGINAL
+    }
 
     /** 三份文件是否都已就位且为明文——这是"已初始化"的唯一判据。 */
     fun isInitialized(gameUser: String?, device: String?, engine: String?): Boolean =
@@ -51,6 +49,8 @@ object ConfigSchema {
     const val KEY_FRAME_RATE = "FrameRateLimit"
     const val KEY_DYNAMIC_RES = "bUseDynamicResolution"
     const val KEY_SCREEN_PERCENT = "ScreenPercentage"
+    const val KEY_MOBILE_RES = "MobileRes"
+    const val KEY_LARGE_DEVIATION = "r.LargeScreenScaleFactorDeviation"
     const val KEY_RES_X = "ResolutionSizeX"
     const val KEY_RES_Y = "ResolutionSizeY"
     const val KEY_QUALITY = "GraphicQualityLevel"
@@ -108,7 +108,29 @@ object ConfigSchema {
     const val KEY_COLOR_MAX = "r.Color.Max"
 
     /** 防伪标记键：非游戏 CVar，仅用于辨认"本工具生成"的文件。 */
-    const val KEY_MARKER = "Slate.YunxiIndices"
+    const val KEY_MARKER = "Slate.PublicConfig"
+
+    // ------------------------------------------------ Lumen（强制开启）
+
+    /** 设备档位里的 Lumen 开关；写入 DeviceProfiles 全部机型段。 */
+    const val KEY_USE_MOBILE_LUMEN_SHADER_PLATFORM = "r.Vulkan.UseMobileLumenShaderPlatform"
+
+    /** 工程设置：Vulkan MobileLumen 平台总闸门，位于 Engine.ini 的 AndroidRuntimeSettings 段。 */
+    const val SECTION_ANDROID_RUNTIME = "/Script/AndroidRuntimeSettings.AndroidRuntimeSettings"
+    const val KEY_SUPPORTS_VULKAN_MOBILE_LUMEN = "bSupportsVulkanMobileLumen"
+
+    /** 游戏设置里的 Lumen 总开关，位于 HTGameUserSettings 段。 */
+    const val KEY_B_MOBILE_LUMEN = "bMobileLumen"
+
+    /** 引擎渲染方法：1 = Lumen。 */
+    const val KEY_DYNAMIC_GI_METHOD = "r.DynamicGlobalIlluminationMethod"
+    const val KEY_REFLECTION_METHOD = "r.ReflectionMethod"
+
+    /** Engine.ini [ConsoleVariables] 中的 Lumen 许可项。 */
+    const val KEY_LUMEN_DIFFUSE_INDIRECT_ALLOW = "r.Lumen.DiffuseIndirect.Allow"
+    const val KEY_LUMEN_REFLECTIONS_ALLOW = "r.Lumen.Reflections.Allow"
+    const val KEY_LUMEN_TRACE_MESH_SDF_ALLOW = "r.Lumen.TraceMeshSDFs.Allow"
+    const val KEY_MOBILE_LUMEN_COMPOSITE = "r.MobileLumen.DiffuseIndirectComposite"
 
     // ------------------------------------------------ ANF（AIFF 插件）
 
@@ -171,15 +193,6 @@ object ConfigSchema {
     /** World Partition 的网格加载范围，越大周围预加载的 cell 越多。 */
     const val KEY_GRID_RANGE = "wp.Runtime.GridLoadingRangeScale"
 
-    /** 植被密度，越大草木越密（与 LOD 距离是两个独立维度）。 */
-    const val KEY_FOLIAGE_DENSITY = "foliage.DensityScale"
-
-    /** 草地密度（LandscapeGrass）。官方植被质量档同时下发这两颗键，只写 foliage 那颗草地不会变。 */
-    const val KEY_GRASS_DENSITY = "grass.DensityScale"
-
-    /** 角色网格 LOD 半径缩放，越大远处角色越晚降级。 */
-    const val KEY_SKEL_LOD_RADIUS = "r.SkeletalMeshLODRadiusScale"
-
     // ------------------------------------------------------------ 阴影质量（0 关 / 1 低 / 2 中 / 3 高）
     const val KEY_SHADOW_MAX_RESOLUTION = "r.Shadow.MaxResolution"
     const val KEY_SHADOW_MAX_CSM_RESOLUTION = "r.Shadow.MaxCSMResolution"
@@ -228,7 +241,7 @@ object ConfigSchema {
     const val LOCK_MODE = 444
 
     /** DeviceProfiles 中需要全量同步的三组 CVar。 */
-    val DEVICE_CVARS = listOf(KEY_CONTENT_SCALE, KEY_SECONDARY_PERCENT, KEY_R_SCREEN_PERCENT)
+    val DEVICE_CVARS = listOf(KEY_CONTENT_SCALE, KEY_LARGE_DEVIATION, KEY_R_SCREEN_PERCENT)
 
     /**
      * 本作 libUnreal.so 中查不到的 CVar。

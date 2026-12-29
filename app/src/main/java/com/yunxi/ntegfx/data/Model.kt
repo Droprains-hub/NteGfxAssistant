@@ -11,7 +11,19 @@ import kotlin.math.roundToInt
  * - [UNITY_PREFS]：星布谷地，Unity 引擎，帧率存在 PlayerPrefs（`*.v2.playerprefs.xml`），
  *   用 root 直接改设置文件，不需要 LSPosed。
  */
-enum class ChannelKind { UE_INI, UNITY_FPS, UNITY_PREFS, ENDFIELD }
+enum class ChannelKind { UE_INI, UNITY_FPS, UNITY_PREFS, ENDFIELD, GENSHIN, STAR_RAIL, ZZZ }
+
+enum class SilverRegion(val pkg: String, val labelZh: String, val labelEn: String) {
+    OFFICIAL("com.happyelements.silverpalace", "官服", "Official"),
+    BILI("com.happyelements.silverpalace.bilibili", "B服", "Bilibili"),
+    GLOBAL("com.elementagames.silverpalace.google", "国际服", "Global");
+
+    fun label(english: Boolean): String = if (english) labelEn else labelZh
+
+    companion object {
+        fun ofPackage(pkg: String?): SilverRegion? = entries.firstOrNull { it.pkg == pkg }
+    }
+}
 
 /**
  * 游戏配置目标：异环的五个区服，以及蓝色星原和星布谷地的游戏入口。
@@ -45,7 +57,10 @@ enum class Channel(
      * 关闭游戏后用 root 改这个文件即可，具体包名由 [PetitRegion] 选择。
      */
     PETIT("com.miHoYo.Planet", "星", "星布谷地", "Petit Planet", ChannelKind.UNITY_PREFS),
-    ENDFIELD(EndfieldGraphics.PACKAGE, "终", "明日方舟：终末地", "Arknights: Endfield", ChannelKind.ENDFIELD);
+    ENDFIELD(EndfieldGraphics.PACKAGE, "终", "明日方舟：终末地", "Arknights: Endfield", ChannelKind.ENDFIELD),
+    GENSHIN("com.miHoYo.Yuanshen", "原", "原神", "Genshin Impact", ChannelKind.GENSHIN),
+    STAR_RAIL(StarRailRegion.OFFICIAL.pkg, "铁", "崩坏：星穹铁道", "Honkai: Star Rail", ChannelKind.STAR_RAIL),
+    ZZZ(ZenlessRegion.pkg, "绝", "绝区零", "Zenless Zone Zero", ChannelKind.ZZZ);
 
     /** 规格 3.1：统一使用 /data/user/0 展开形式。仅 UE 通道有意义。 */
     val configDir: String
@@ -55,16 +70,22 @@ enum class Channel(
      * 游戏日志目录。`HT.log` 里有一行 `LogAndroid: Selected Device Profile: [XXX]`，
      * 它是游戏**实际匹配到的机型档案名**——决定 DeviceProfiles.ini 里哪一段会执行。
      */
-    val logDir: String
-        get() = "/data/user/0/$pkg/files/UnrealGame/HT/HT/Saved/Logs"
+    val logDirs: List<String>
+        get() = listOf(
+            "/data/user/0/$pkg/files/UnrealGame/HT/HT/Saved/Logs",
+            "/storage/emulated/0/Android/data/$pkg/files/UnrealGame/HT/HT/Saved/Logs",
+        )
 
     val usesIni: Boolean get() = kind == ChannelKind.UE_INI
+    val supportedNte: Boolean get() = this == OFFICIAL || this == BILI || this == INTL
 
     companion object {
         fun ofPackage(pkg: String?): Channel? = when {
             AzurRegion.ofPackage(pkg) != null -> AZUR
             PetitRegion.ofPackage(pkg) != null -> PETIT
             EndfieldRegion.ofPackage(pkg) != null -> ENDFIELD
+            GenshinRegion.ofPackage(pkg) != null -> GENSHIN
+            StarRailRegion.ofPackage(pkg) != null -> STAR_RAIL
             else -> entries.firstOrNull { it.pkg == pkg }
         }
     }
@@ -147,6 +168,10 @@ object PetitFpsOptions {
 
     fun isPreset(fps: Int?): Boolean = fps != null && fps in presets
 
+    /** 60 帧由游戏读取 PlayerPrefs，关闭或只用此档时不需要原生模块。 */
+    fun needsNative(fps: Int?, resolutionBoost: Boolean) =
+        resolutionBoost || (fps != null && fps != 60)
+
     fun isValid(fps: Int?): Boolean = fps != null && fps in MIN..MAX
 }
 
@@ -190,6 +215,8 @@ enum class ParamKey {
     FRAME_RATE,
     RENDER_SCALE,
     FRAME_GENERATION,
+    FORCE_LUMEN,
+    UNLOCK_LUMEN_FPS,
     ANF_SR,
     ANF_FRC,
     SHARPEN,
@@ -202,13 +229,11 @@ enum class ParamKey {
     AA_METHOD,
     SHADOW_QUALITY,
     REFLECTION_QUALITY,
-    LIGHTING_EFFECTS,
+    LUMEN_ENHANCED,
     DIST_VIEW,
     DIST_FOLIAGE,
     DIST_MESH_LOD,
     DIST_STREAMING,
-    DIST_FOLIAGE_DENSITY,
-    DIST_SKEL_LOD_RADIUS,
 
     // 游戏设置（非画质）
     CAMERA_SHAKE,
@@ -234,8 +259,8 @@ enum class ParamKey {
     STREAMING_DROP_MIPS;
 
     val isBoolean: Boolean
-        get() = this == FRAME_GENERATION || this == ANF_SR ||
-            this == ANF_FRC || this == LIGHTING_EFFECTS ||
+        get() = this == FRAME_GENERATION || this == FORCE_LUMEN || this == UNLOCK_LUMEN_FPS || this == ANF_SR ||
+            this == ANF_FRC ||
             this == CAMERA_SHAKE || this == DAMAGE_FLOATS ||
             this == NPC_DIALOG_MARK || this == PLAYER_BUFFER ||
             this == MONSTER_BUFFER || this == MANUAL_LOCK ||
@@ -366,6 +391,9 @@ data class GfxParams(
     val frameRateLimit: Int = 120,
     val renderScale: Float = 2.0f,
     val frameGeneration: Boolean = true,
+    /** 强制开启 Lumen 光照（忽略设备档位限制）。 */
+    val forceLumen: Boolean = false,
+    val unlockLumenFps: Boolean = false,
     /** ANF 超分（AIFF SR），需要配合 libUnreal.so 补丁才会真正生效。 */
     val anfSr: Boolean = false,
     /** ANF 插帧（AIFF FRC）。开启 ANF 超分时游戏会自动关闭它。 */
@@ -393,24 +421,14 @@ data class GfxParams(
     val shadowQuality: Int = 0,
     /** 反射质量四档（0=关，1=低，2=中，3=高）。 */
     val reflectionQuality: Int = 0,
-    /** 综合光照效果（GI/间接光/天空/大气/云雾/光照/观感合并），只有开/关。 */
-    val lightingEffects: Boolean = false,
-    /**
-     * 距离增强四档（0=关闭，1=中，2=高，3=极限），写进 Engine.ini 的 `[ConsoleVariables]`。
-     *
-     * 这四项和游戏内部的画质设置完全无关：游戏只管理分辨率/抗锯齿那几项，
-     * 视距、植被、LOD、世界分区这些它不碰，所以 ini 里的值能留下来。
-     * 代价是内存：中等档实测常驻内存从 3.3 GB 涨到 5.4 GB，极限档会把手机顶到 OOM。
-     */
+    /** 增强 Lumen 反射和表面缓存，依赖强制开启 Lumen。 */
+    val lumenEnhanced: Boolean = false,
+    /** 距离增强共六档，0 关闭，1–5 依次增强。 */
     val distView: Int = 0,
     /** 植被距离 = `foliage.LODDistanceScale` + `grass.CullDistanceScale`（LOD 距离 + 草地剔除距离）。 */
     val distFoliage: Int = 0,
     val distMeshLod: Int = 0,
     val distStreaming: Int = 0,
-    /** 植被密度 = `foliage.DensityScale`，档位越高草木越密。 */
-    val distFoliageDensity: Int = 0,
-    /** 角色 LOD 半径 = `r.SkeletalMeshLODRadiusScale`，档位越高远处角色越晚降级。 */
-    val distSkelLodRadius: Int = 0,
 
     // ---------------------------------------------------------------- 游戏设置（非画质）
     val cameraShake: Boolean = true,
@@ -456,6 +474,12 @@ data class GfxParams(
                 if (other.frameGeneration) 1f else 0f,
                 if (frameGeneration) 1f else 0f,
             )
+        }
+        if (forceLumen != other.forceLumen) {
+            list += ParamDiff(ParamKey.FORCE_LUMEN, if (other.forceLumen) 1f else 0f, if (forceLumen) 1f else 0f)
+        }
+        if (unlockLumenFps != other.unlockLumenFps) {
+            list += ParamDiff(ParamKey.UNLOCK_LUMEN_FPS, if (other.unlockLumenFps) 1f else 0f, if (unlockLumenFps) 1f else 0f)
         }
         if (anfSr != other.anfSr) {
             list += ParamDiff(ParamKey.ANF_SR, if (other.anfSr) 1f else 0f, if (anfSr) 1f else 0f)
@@ -507,12 +531,8 @@ data class GfxParams(
                 reflectionQuality.toFloat(),
             )
         }
-        if (lightingEffects != other.lightingEffects) {
-            list += ParamDiff(
-                ParamKey.LIGHTING_EFFECTS,
-                if (other.lightingEffects) 1f else 0f,
-                if (lightingEffects) 1f else 0f,
-            )
+        if (lumenEnhanced != other.lumenEnhanced) {
+            list += ParamDiff(ParamKey.LUMEN_ENHANCED, if (other.lumenEnhanced) 1f else 0f, if (lumenEnhanced) 1f else 0f)
         }
         if (distView != other.distView) {
             list += ParamDiff(ParamKey.DIST_VIEW, other.distView.toFloat(), distView.toFloat())
@@ -525,20 +545,6 @@ data class GfxParams(
         }
         if (distStreaming != other.distStreaming) {
             list += ParamDiff(ParamKey.DIST_STREAMING, other.distStreaming.toFloat(), distStreaming.toFloat())
-        }
-        if (distFoliageDensity != other.distFoliageDensity) {
-            list += ParamDiff(
-                ParamKey.DIST_FOLIAGE_DENSITY,
-                other.distFoliageDensity.toFloat(),
-                distFoliageDensity.toFloat(),
-            )
-        }
-        if (distSkelLodRadius != other.distSkelLodRadius) {
-            list += ParamDiff(
-                ParamKey.DIST_SKEL_LOD_RADIUS,
-                other.distSkelLodRadius.toFloat(),
-                distSkelLodRadius.toFloat(),
-            )
         }
 
         fun boolDiff(key: ParamKey, before: Boolean, after: Boolean) {
@@ -592,6 +598,7 @@ data class GfxParams(
 object ParamSpec {
     val frameRateOptions = listOf(30, 45, 60, 90, 120, 144)
     val frameRateRange = 30..240
+    val streamingPoolOptions = listOf(0, 1024, 1536, 2048, 3072, 4096, 6144)
 
     // ------------------------------------------------------------ 距离增强
     /** 统一六档：0=关闭，1=低，2=中，3=高，4=极致（谨慎），5=极限（谨慎）。 */
@@ -623,23 +630,7 @@ object ParamSpec {
         10.0f to 10.0f,
     )
 
-    /**
-     * 植被密度 = `foliage.DensityScale` + `grass.DensityScale`。
-     *
-     * 引擎把 `foliage.DensityScale` 硬夹在 0.0–1.0（1.0 = 全部实例），官方最高画质档也才写 0.6，
-     * 所以以前那套 2/4/6/8/10 倍率全被夹成同一个值，滑到哪档画面都一样——这就是「无效」的原因。
-     * 现在按 0–1 区间取真实生效的五个值，全部高于官方最高档的 0.6；草地密度官方最高档已是 1.0，
-     * 无法再高，固定写 1.0 只用来把低画质档（官方 0.2）拉满。
-     */
-    val FOLIAGE_DENSITY_VALUES = listOf(0.0f, 0.72f, 0.80f, 0.88f, 0.94f, 1.00f)
-
-    /** 草地密度固定拉满；官方最高档 1.0、最低档 0.2，写 1.0 至少不会比官方低。 */
-    const val GRASS_DENSITY_FULL = 1.0f
-
-    /** 角色 LOD 半径 = `r.SkeletalMeshLODRadiusScale`。 */
-    val SKEL_LOD_RADIUS_VALUES = listOf(1.0f, 2.0f, 4.0f, 6.0f, 8.0f, 10.0f)
-
-    // ------------------------------------------------------------ 阴影 / 反射 / 综合光照
+    // ------------------------------------------------------------ 阴影 / 反射
     /** 阴影/反射质量统一四档：0=关，1=低，2=中，3=高。 */
     const val QUALITY_TIER_MAX = 3
 
@@ -687,31 +678,6 @@ object ParamSpec {
         ReflectionTier(3f, 4f, 256f, 0.70f, 16f, 256f, 0f),   // 低
         ReflectionTier(4f, 4f, 512f, 0.85f, 32f, 512f, 0f),   // 中
         ReflectionTier(4f, 4f, 1024f, 1.00f, 64f, 512f, 0f),  // 高
-    )
-
-    /** 综合光照效果：开时下发这组「中等质量」预设；关时不写任何键（不修改）。 */
-    val LIGHTING_PRESET = listOf(
-        "r.LightShaftQuality" to "1",
-        "r.LightShaftDownSampleFactor" to "2",
-        "r.SkyAtmosphere.SampleCountMin" to "4",
-        "r.SkyAtmosphere.SampleCountMax" to "32",
-        // 天空光立方图分辨率归「反射质量」管，避免两个开关同写一颗键互相覆盖。
-        //
-        // 体积雾：项目设置把 r.VolumetricFog 锁成 0，只写下面几颗网格参数就是"假生效"，
-        // 雾本身根本不渲染。所以这里把总开关一起写上——[ConsoleVariables] 的优先级高于
-        // 项目设置，游戏内实测可覆盖；网格参数取官方最高档的 8/128/4，保证能跑而不是全高。
-        "r.VolumetricFog" to "1",
-        "r.VolumetricFog.GridPixelSize" to "8",
-        "r.VolumetricFog.GridSizeZ" to "128",
-        "r.VolumetricFog.HistoryMissSupersampleCount" to "4",
-        "r.BloomQuality" to "4",
-        "r.Tonemapper.Quality" to "4",
-        "r.EyeAdaptationQuality" to "2",
-        "r.TranslucencyLightingVolumeDim" to "32",
-        "r.AnisotropicMaterials" to "1",
-        "r.HairStrands.SkyAO.SampleCount" to "8",
-        "r.Mobile.AmbientOcclusionQuality" to "2",
-        "r.DiffuseIndirect.ApplyAOToSceneColor" to "1",
     )
 
     /** 由 `r.Shadow.MaxResolution` 反推阴影档位；键缺失返回 0（关）。 */
@@ -807,6 +773,8 @@ data class ConfigSnapshot(
      * 这是「改了分辨率没反应」的头号原因，所以诊断摘要里要能看到它。
      */
     val deviceProfile: String? = null,
+    val needsProfileRepair: Boolean = false,
+    val needsConfigRepair: Boolean = false,
     val detail: String? = null,
     val checkedAt: Long = System.currentTimeMillis(),
 )
@@ -834,4 +802,5 @@ data class ApplyResult(
     val message: String,
     val failedStage: ApplyStage? = null,
     val durationMs: Long = 0L,
+    val configCommitted: Boolean = false,
 )

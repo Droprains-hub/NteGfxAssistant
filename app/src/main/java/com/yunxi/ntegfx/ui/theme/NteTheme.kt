@@ -206,9 +206,9 @@ private fun auroraPalette(accent: AccentColor, dark: Boolean): AuroraPalette {
 
     when (accent) {
         AccentColor.DEFAULT, AccentColor.PURPLE -> {
-            primary = if (dark) Color(0xFFA78BFA) else Color(0xFF6C4CE0)
+            primary = if (dark) Color(0xFFC7B3FF) else Color(0xFF6C4CE0)
             secondary = if (dark) Color(0xFF4FE0D2) else Color(0xFF0F9E92)
-            tertiary = if (dark) Color(0xFFFF8AD1) else Color(0xFFD1479F)
+            tertiary = if (dark) Color(0xFFFFA3DB) else Color(0xFFD1479F)
             blobsDark = listOf(
                 Color(0xFF8B5CF6),
                 Color(0xFF22D3EE),
@@ -223,13 +223,13 @@ private fun auroraPalette(accent: AccentColor, dark: Boolean): AuroraPalette {
                 Color(0xFFBFDBFE),
                 Color(0xFF99F6E4),
             )
-            baseDark = listOf(Color(0xFF0A0714), Color(0xFF0D1028), Color(0xFF05050B))
+            baseDark = listOf(Color(0xFF221D38), Color(0xFF252F51), Color(0xFF1D2035))
         }
 
         AccentColor.BLUE -> {
-            primary = if (dark) Color(0xFF63B4FF) else Color(0xFF2E7BE0)
+            primary = if (dark) Color(0xFF91CEFF) else Color(0xFF2E7BE0)
             secondary = if (dark) Color(0xFF5EEAD4) else Color(0xFF0E9384)
-            tertiary = if (dark) Color(0xFFA78BFA) else Color(0xFF6D3FD8)
+            tertiary = if (dark) Color(0xFFC7B3FF) else Color(0xFF6D3FD8)
             blobsDark = listOf(
                 Color(0xFF3B82F6),
                 Color(0xFF22D3EE),
@@ -244,11 +244,11 @@ private fun auroraPalette(accent: AccentColor, dark: Boolean): AuroraPalette {
                 Color(0xFFBAE6FD),
                 Color(0xFFFBCFE8),
             )
-            baseDark = listOf(Color(0xFF060B16), Color(0xFF0A1530), Color(0xFF04060D))
+            baseDark = listOf(Color(0xFF19273D), Color(0xFF203A57), Color(0xFF18233A))
         }
 
         AccentColor.GREEN -> {
-            primary = if (dark) Color(0xFF4ADE9F) else Color(0xFF0E9E74)
+            primary = if (dark) Color(0xFF79EAC0) else Color(0xFF0E9E74)
             secondary = if (dark) Color(0xFF7DD3FC) else Color(0xFF1E86C9)
             tertiary = if (dark) Color(0xFFD9F99D) else Color(0xFF6E9B18)
             blobsDark = listOf(
@@ -265,11 +265,11 @@ private fun auroraPalette(accent: AccentColor, dark: Boolean): AuroraPalette {
                 Color(0xFFBAE6FD),
                 Color(0xFFFDE68A),
             )
-            baseDark = listOf(Color(0xFF04100B), Color(0xFF071A18), Color(0xFF03080A))
+            baseDark = listOf(Color(0xFF162F34), Color(0xFF1E4145), Color(0xFF172830))
         }
 
         AccentColor.ORANGE -> {
-            primary = if (dark) Color(0xFFFFB067) else Color(0xFFD96A1E)
+            primary = if (dark) Color(0xFFFFC28C) else Color(0xFFD96A1E)
             secondary = if (dark) Color(0xFFFDA4AF) else Color(0xFFC2437A)
             tertiary = if (dark) Color(0xFFC4B5FD) else Color(0xFF7B5BE0)
             blobsDark = listOf(
@@ -286,7 +286,7 @@ private fun auroraPalette(accent: AccentColor, dark: Boolean): AuroraPalette {
                 Color(0xFFD8B4FE),
                 Color(0xFFFBCFE8),
             )
-            baseDark = listOf(Color(0xFF120803), Color(0xFF1A0C12), Color(0xFF08050A))
+            baseDark = listOf(Color(0xFF332633), Color(0xFF44303E), Color(0xFF262334))
         }
     }
 
@@ -299,8 +299,8 @@ private fun auroraPalette(accent: AccentColor, dark: Boolean): AuroraPalette {
             curtainA = primary,
             curtainB = secondary,
             base = baseDark,
-            vignette = Color(0xFF04040A),
-            blobAlpha = 0.62f,
+            vignette = Color(0xFF191C33),
+            blobAlpha = 0.32f,
         )
     } else {
         AuroraPalette(
@@ -320,28 +320,31 @@ private fun auroraPalette(accent: AccentColor, dark: Boolean): AuroraPalette {
 private fun auroraScheme(accent: AccentColor, dark: Boolean): ColorScheme {
     val p = auroraPalette(accent, dark)
     return if (dark) {
+        val surface = lerp(Color(0xFF202437), p.primary, 0.055f)
         darkColorScheme(
             primary = p.primary,
             onPrimary = Color(0xFF100A26),
-            primaryContainer = lerp(p.primary, Color.Black, 0.62f),
+            primaryContainer = lerp(surface, p.primary, 0.23f),
             onPrimaryContainer = lerp(p.primary, Color.White, 0.82f),
             secondary = p.secondary,
-            secondaryContainer = p.secondary.copy(alpha = 0.18f),
+            onSecondary = Color(0xFF102023),
+            secondaryContainer = lerp(surface, p.secondary, 0.19f),
+            onSecondaryContainer = lerp(p.secondary, Color.White, 0.8f),
             tertiary = p.tertiary,
-            background = Color(0xFF07070E),
-            onBackground = Color(0xFFEDEBFA),
-            surface = Color(0xFF0B0B14),
-            onSurface = Color(0xFFEDEBFA),
-            surfaceVariant = Color(0x14FFFFFF),
-            onSurfaceVariant = Color(0xFFABA7CE),
-            surfaceContainerLowest = lerp(p.primary, Color.White, 0.94f).copy(alpha = 0.05f),
-            surfaceContainerLow = lerp(p.primary, Color.White, 0.92f).copy(alpha = 0.08f),
-            surfaceContainer = lerp(p.primary, Color.White, 0.90f).copy(alpha = 0.11f),
-            surfaceContainerHigh = lerp(p.primary, Color.White, 0.86f).copy(alpha = 0.16f),
-            surfaceContainerHighest = lerp(p.primary, Color.White, 0.82f).copy(alpha = 0.22f),
-            outline = p.primary.copy(alpha = 0.32f),
-            outlineVariant = Color.White.copy(alpha = 0.12f),
-            error = Color(0xFFFF8FA3),
+            background = p.base.first(),
+            onBackground = Color(0xFFF8F7FF),
+            surface = surface,
+            onSurface = Color(0xFFF8F7FF),
+            surfaceVariant = lerp(surface, p.primary, 0.14f),
+            onSurfaceVariant = Color(0xFFDBDEF2),
+            surfaceContainerLowest = p.base.last(),
+            surfaceContainerLow = surface,
+            surfaceContainer = lerp(surface, p.primary, 0.05f),
+            surfaceContainerHigh = lerp(surface, p.primary, 0.095f),
+            surfaceContainerHighest = lerp(surface, p.primary, 0.16f),
+            outline = Color(0xFFA9AFCB),
+            outlineVariant = Color(0xFF575F7F),
+            error = Color(0xFFFFA6B7),
             inverseSurface = Color(0xFFEDEBFA),
             inverseOnSurface = Color(0xFF14121F),
         )
@@ -530,7 +533,7 @@ fun NteTheme(
             warning = Color(0xFFFFC15C),
             danger = if (style == ThemeStyle.AURORA) Color(0xFFFF8FA3) else Color(0xFFFF7B7B),
             accent = if (palette != null) palette.secondary else Color(0xFF7FD8FF),
-            neutral = Color(0xFF8B94A3),
+            neutral = if (palette != null) Color(0xFFCAD0E6) else Color(0xFF8B94A3),
         )
     } else {
         NteExtraColors(
@@ -569,6 +572,7 @@ fun NteTheme(
     }
 
     CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides scheme.onSurface,
         LocalNteDimens provides dimens,
         LocalNteStyle provides style,
         LocalNteExtra provides extra,

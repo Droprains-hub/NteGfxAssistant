@@ -24,6 +24,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,7 +39,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -54,7 +54,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,6 +71,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,20 +88,16 @@ import com.yunxi.ntegfx.data.ParamSpec
 import com.yunxi.ntegfx.data.TonePreset
 import com.yunxi.ntegfx.ui.AppViewModel
 import com.yunxi.ntegfx.ui.LocalStrings
-import com.yunxi.ntegfx.ui.components.AdaptiveColumns
+import com.yunxi.ntegfx.ui.components.ConfigColumns
 import com.yunxi.ntegfx.ui.components.LocalTabletLayout
 import com.yunxi.ntegfx.ui.components.DividerThin
 import com.yunxi.ntegfx.ui.components.NteCard
 import com.yunxi.ntegfx.ui.components.NteChoiceButton
 import com.yunxi.ntegfx.ui.components.NteSwitch
-import com.yunxi.ntegfx.ui.components.NteToast
-import com.yunxi.ntegfx.ui.components.PageTitle
 import com.yunxi.ntegfx.ui.components.PrimaryActionButton
 import com.yunxi.ntegfx.ui.components.ProgressBarThin
 import com.yunxi.ntegfx.ui.components.SectionHeader
 import com.yunxi.ntegfx.ui.components.StatusPill
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import com.yunxi.ntegfx.ui.components.gameIconRes
 import com.yunxi.ntegfx.ui.theme.LocalNteDimens
 import com.yunxi.ntegfx.ui.theme.LocalNteExtra
@@ -111,36 +109,90 @@ import com.yunxi.ntegfx.ui.theme.rotationFor
 import kotlinx.coroutines.delay
 
 @Composable
-fun ConfigScreen(vm: AppViewModel) {
+internal fun CurrentServerCard(
+    title: String,
+    pkg: String,
+    icon: Int?,
+    installed: Boolean,
+    enabled: Boolean,
+    expanded: Boolean,
+    onClick: () -> Unit,
+) {
+    val strings = LocalStrings.current
+    val extra = LocalNteExtra.current
+    val rounded = LocalNteStyle.current == com.yunxi.ntegfx.core.prefs.ThemeStyle.AURORA
+    NteCard(onClick = if (enabled) onClick else null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            GameIcon(icon, pkg, Modifier.size(38.dp)
+                .clip(if (rounded) RoundedCornerShape(12.dp) else CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    pkg, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            StatusPill(
+                text = if (installed) strings.installed else strings.notInstalled,
+                color = if (installed) extra.success else extra.neutral,
+            )
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.Filled.KeyboardArrowDown,
+                contentDescription = strings.display(strings.serverPicker),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+            )
+        }
+    }
+}
+
+@Composable
+fun ConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
+    val strings = LocalStrings.current
+    val dimens = LocalNteDimens.current
+    if (vm.checking && vm.snapshot == null) {
+        Box(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(horizontal = dimens.pagePadding, vertical = 26.dp)) {
+                ConfigPageTitle(strings.configTitle, vm.canSwitchGame, onSwitchGame)
+            }
+            CircularProgressIndicator(Modifier.align(Alignment.Center))
+        }
+        return
+    }
+
     // 蓝色星原 / 星布谷地都没有 UE ini：前者走 LSPosed，后者走 PlayerPrefs，
     // 整页交给各自的专用实现，其余内容不组合、不加载。
     when (vm.channel.kind) {
         ChannelKind.UNITY_FPS -> {
-            AzurConfigScreen(vm)
+            AzurConfigScreen(vm, onSwitchGame)
             return
         }
         ChannelKind.UNITY_PREFS -> {
-            PetitConfigScreen(vm)
+            PetitConfigScreen(vm, onSwitchGame)
+            return
+        }
+        ChannelKind.GENSHIN, ChannelKind.STAR_RAIL, ChannelKind.ZZZ -> {
+            androidx.compose.runtime.key(vm.currentPkg) { GenshinConfigScreen(vm, onSwitchGame) }
             return
         }
         ChannelKind.ENDFIELD -> {
-            EndfieldConfigScreen(vm)
+            EndfieldConfigScreen(vm, onSwitchGame)
             return
         }
         ChannelKind.UE_INI -> Unit
     }
-    val strings = LocalStrings.current
-    // release 鍖呴噷杩欏洓椤逛粛鍦ㄦ祴璇曘€佺疆鐏帮紱debug 璋冭瘯鍖呭叏閮ㄦ斁寮€锛屾柟渚挎祴璇曘€?
-    // 姝ｅ紡鐗堜笌娴嬭瘯鐗堣涓轰竴鑷达細鍥涗釜鍙傛暟鍏ㄩ儴鍙€夛紙涓嶅啀缃伆锛夈€?
-    val testingLocked = false
     val extra = LocalNteExtra.current
     val tablet = LocalTabletLayout.current
-    val dimens = LocalNteDimens.current
     val snapshot = vm.snapshot?.takeIf { it.channel == vm.channel }
     val canEdit = vm.canEdit
     val params = vm.editing
     val installed = snapshot?.installed == true
     val initialized = snapshot?.state == ConfigState.APPLIED
+    val repair = snapshot?.needsProfileRepair == true
 
     val anfState = vm.anfState
     val anfPatched = anfState?.state == AnfPatcher.State.PATCHED
@@ -157,7 +209,6 @@ fun ConfigScreen(vm: AppViewModel) {
     var showServerSheet by remember { mutableStateOf(false) }
     var showApplyDialog by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
-    var toast by remember { mutableStateOf<String?>(null) }
 
     val scroll = rememberScrollState()
     val collapse by remember { derivedStateOf { (scroll.value / 340f).coerceIn(0f, 1f) } }
@@ -169,685 +220,639 @@ fun ConfigScreen(vm: AppViewModel) {
         else -> strings.initTitle
     }
 
-    LaunchedEffect(toast) {
-        if (toast != null) {
-            delay(1600)
-            toast = null
+    val antiAliasingRow: @Composable () -> Unit = {
+        ParamRow(
+            title = strings.antiAliasing,
+            value = strings.aaMethodName(params.antiAliasing),
+            enabled = canEdit,
+            expanded = expanded == ParamKey.AA_METHOD,
+            onToggle = { expanded = if (expanded == ParamKey.AA_METHOD) null else ParamKey.AA_METHOD },
+            onHelp = { helpKey = ParamKey.AA_METHOD },
+        ) {
+            OptionList(
+                options = AaMethod.entries.map { strings.aaMethodName(it) },
+                selected = params.antiAliasing.ordinal,
+                enabled = canEdit,
+                onSelect = { index ->
+                    vm.updateParams { it.copy(antiAliasing = AaMethod.entries[index]) }
+                },
+            )
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    val resetActions: @Composable (Modifier) -> Unit = { buttonModifier ->
+        TextButton(
+            onClick = { vm.initializeConfig() },
+            enabled = canEdit && !vm.applying,
+            modifier = buttonModifier,
+        ) {
+            Text(strings.rewriteConfig, color = MaterialTheme.colorScheme.primary)
+        }
+        TextButton(
+            onClick = { showResetDialog = true },
+            enabled = canEdit && !vm.applying,
+            modifier = buttonModifier,
+        ) {
+            Text(strings.restoreDefaults, color = extra.danger)
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val wideFooter = tablet && maxWidth >= 736.dp * density.fontScale.coerceAtLeast(1f)
+        var footerHeight by remember(density) { mutableStateOf(76.dp) }
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(bottom = if (tablet) footerHeight else 0.dp)
                 .verticalScroll(scroll)
                 .padding(horizontal = dimens.pagePadding),
         ) {
             Spacer(Modifier.height(26.dp))
-            PageTitle(strings.configTitle, collapse = collapse)
+            ConfigPageTitle(strings.configTitle, vm.canSwitchGame, onSwitchGame, collapse)
             Spacer(Modifier.height(16.dp))
 
-            Column(if (tablet) Modifier.widthIn(max = 600.dp) else Modifier) {
-                Stagger(0) {
-                    NteCard(onClick = { showServerSheet = true }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(if (LocalNteStyle.current == com.yunxi.ntegfx.core.prefs.ThemeStyle.AURORA) {
-                                        RoundedCornerShape(12.dp)
-                                    } else {
-                                        CircleShape
-                                    })
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                // 鍖烘湇鍗＄墖鍥炬爣锛氱洿鎺ユ樉绀哄搴旀父鎴忕殑搴旂敤鍥炬爣锛堝紓鐜?钃濊壊鏄熷師鍚勮嚜涓€寮狅級
-                                Image(
-                                    painter = painterResource(vm.channel.gameIconRes()),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+            ConfigColumns(
+                maxColumns = if (initialized) 3 else 2,
+                gap = if (tablet) dimens.cardGap else 20.dp,
+            ) { column, count ->
+                if (column == 0) {
+                    Column {
+                        Stagger(0) {
+                            CurrentServerCard(
+                                strings.channelName(vm.channel), vm.channel.pkg, vm.channel.gameIconRes(),
+                                installed, vm.canSwitchGame, showServerSheet,
+                            ) { showServerSheet = true }
+                        }
+
+                        if (vm.channel.usesIni) {
+                            Spacer(Modifier.height(dimens.cardGap))
+                            VersionGate() {
+                                Stagger(1) { androidx.compose.runtime.key(vm.currentPkg) { NteEnhanceCard(vm.currentPkg, installed) } }
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(strings.channelName(vm.channel), style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    vm.channel.pkg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            StatusPill(
-                                text = if (installed) strings.installed else strings.notInstalled,
-                                color = if (installed) extra.success else extra.neutral,
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                Icons.Filled.KeyboardArrowDown,
-                                contentDescription = strings.serverPicker,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(20.dp)
-                                    .graphicsLayer {
-                                        rotationZ = if (showServerSheet) 180f else 0f
-                                    },
-                            )
                         }
                     }
                 }
-
-                if (!initialized && installed && vm.root.granted) {
-                    Spacer(Modifier.height(dimens.cardGap))
-                    Stagger(1) {
-                        NteCard {
-                            Text(
-                                strings.initTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                strings.initBody,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(Modifier.height(12.dp))
-                            Button(
-                                onClick = { vm.initializeConfig() },
-                                enabled = !vm.applying && vm.root.granted && vm.lspActive,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text(strings.initAction) }
-                        }
-                    }
-                } else if (!canEdit) {
-                    Spacer(Modifier.height(dimens.cardGap))
-                    Stagger(1) {
-                        NteCard(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
-                            Text(
-                                text = when {
-                                    !vm.root.granted -> strings.stateNoRoot
-                                    !vm.lspActive -> strings.lspEnableHint
-                                    !installed -> strings.emptyHint
-                                    snapshot?.state == ConfigState.UNKNOWN -> strings.stateUnknown
-                                    else -> strings.initRequired
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (initialized) {
-                Spacer(Modifier.height(20.dp))
-                AdaptiveColumns(
-                    leading = {
-                        Stagger(2) { SectionHeader(strings.groupRenderPerf) }
-                        Stagger(2) {
-                            NteCard(contentPadding = 0.dp) {
-                                ParamRow(
-                                    title = strings.frameRate,
-                                    value = "${params.frameRateLimit}",
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.FRAME_RATE,
-                                    onToggle = { expanded = if (expanded == ParamKey.FRAME_RATE) null else ParamKey.FRAME_RATE },
-                                    onHelp = { helpKey = ParamKey.FRAME_RATE },
-                                ) {
-                                    FrameRateEditor(
-                                        current = params.frameRateLimit,
-                                        enabled = canEdit,
-                                        onPick = { value -> vm.updateParams { it.copy(frameRateLimit = value) } },
+                VersionGate(gap = if (tablet) dimens.cardGap else 20.dp) {
+                    if (column == (if (initialized) 0 else count - 1)) {
+                        if (!initialized && installed && vm.root.granted) {
+                            Stagger(1) {
+                                NteCard {
+                                    Text(
+                                        strings.initTitle,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
-                                }
-                                DividerThin(startInset = 16.dp)
-                                ParamRow(
-                                    title = strings.renderResolution,
-                                    value = ParamSpec.scaleLabel(params.renderScale),
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.RENDER_SCALE,
-                                    onToggle = { expanded = if (expanded == ParamKey.RENDER_SCALE) null else ParamKey.RENDER_SCALE },
-                                    onHelp = { helpKey = ParamKey.RENDER_SCALE },
-                                ) {
-                                    ScaleEditor(
-                                        current = params.renderScale,
-                                        enabled = canEdit,
-                                        onChange = { value -> vm.updateParams { it.copy(renderScale = value) } },
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        if (snapshot?.needsConfigRepair == true) strings.repairConfigBody else strings.initBody,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
+                                    Spacer(Modifier.height(12.dp))
+                                    Button(
+                                        onClick = { vm.initializeConfig() },
+                                        enabled = !vm.applying && vm.root.granted && vm.lspActive,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text(strings.initAction) }
+                                    if (snapshot?.needsConfigRepair == true) {
+                                        TextButton(
+                                            onClick = { vm.clearAbnormalConfig(snapshot.channel.pkg) },
+                                            enabled = !vm.applying && !vm.resetting,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) { Text(strings.clearAbnormalConfig, color = extra.danger) }
+                                    }
                                 }
-                                DividerThin(startInset = 16.dp)
-                                SwitchRow(
-                                    title = strings.frameGeneration,
-                                    checked = params.frameGeneration,
-                                    enabled = canEdit,
-                                    onCheckedChange = { value -> vm.updateParams { it.copy(frameGeneration = value) } },
-                                    onHelp = { helpKey = ParamKey.FRAME_GENERATION },
-                                )
-                                DividerThin(startInset = 16.dp)
-                                // ANF 琛ヤ竵鎬诲紑鍏筹細琛ヤ竵娌℃墦锛屾父鎴忛噷杩?ANF 涓や釜閫夐」閮戒笉浼氬嚭鐜帮紝
-                                // 鎵€浠ヨ鏀惧湪 ANF 璁剧疆涓婃柟銆?
-                                SwitchRow(
-                                    title = strings.anfPatch + anfPatchSuffix,
-                                    checked = anfPatched,
-                                    enabled = canEdit && anfPatchUsable && !vm.applying,
-                                    onCheckedChange = { vm.setAnfPatch(it) },
-                                    onHelp = null,
-                                )
-                                // 娴嬭瘯鍔熻兘鎻愮ず锛氱揣璐磋ˉ涓佸紑鍏充笅鏂圭殑灏忕孩瀛?
-                                Text(
-                                    text = strings.anfPatchNote,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = extra.danger,
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                                )
-                                // 鐑洿鎻愰啋锛氶攣浣?.so 浼氭尅浣忕儹鏇村櫒鏇挎崲鏂囦欢锛屾父鎴忎細鍥犳鍚姩鍗抽€€鍑?
-                                Text(
-                                    text = strings.anfPatchUpdateWarn,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                                )
-                                DividerThin(startInset = 16.dp)
-                                SwitchRow(
-                                    title = strings.anfSr,
-                                    checked = params.anfSr,
-                                    enabled = canEdit,
-                                    onCheckedChange = { value ->
-                                        if (value && !anfPatched) vm.showMessage(strings.anfPatchRequired)
-                                        else vm.updateParams { it.copy(anfSr = value) }
-                                    },
-                                    onHelp = null,
-                                )
-                                DividerThin(startInset = 16.dp)
-                                SwitchRow(
-                                    title = strings.anfFrc,
-                                    checked = params.anfFrc,
-                                    enabled = canEdit,
-                                    onCheckedChange = { value ->
-                                        if (value && !anfPatched) vm.showMessage(strings.anfPatchRequired)
-                                        else vm.updateParams { it.copy(anfFrc = value) }
-                                    },
-                                    onHelp = null,
-                                )
-                                DividerThin(startInset = 16.dp)
-                                ParamRow(
-                                    title = strings.antiAliasing,
-                                    value = strings.aaMethodName(params.antiAliasing),
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.AA_METHOD,
-                                    onToggle = { expanded = if (expanded == ParamKey.AA_METHOD) null else ParamKey.AA_METHOD },
-                                    onHelp = { helpKey = ParamKey.AA_METHOD },
-                                ) {
-                                    OptionList(
-                                        options = AaMethod.entries.map { strings.aaMethodName(it) },
-                                        selected = params.antiAliasing.ordinal,
-                                        enabled = canEdit,
-                                        onSelect = { index ->
-                                            vm.updateParams { it.copy(antiAliasing = AaMethod.entries[index]) }
+                            }
+                        } else if (!canEdit) {
+                            Stagger(1) {
+                                NteCard(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
+                                    Text(
+                                        text = when {
+                                            !vm.root.granted -> strings.stateNoRoot
+                                            !vm.lspActive -> strings.lspEnableHint(vm.frameworkName)
+                                            !installed -> strings.emptyHint
+                                            snapshot?.state == ConfigState.UNKNOWN -> strings.stateUnknown
+                                            else -> strings.initRequired
                                         },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
                         }
+                    }
+                    if (!initialized) return@VersionGate
 
-                        Spacer(Modifier.height(20.dp))
-                        Stagger(3) { SectionHeader(strings.groupPictureStyle) }
-                        Stagger(3) {
-                            NteCard(contentPadding = 0.dp) {
-                                ParamRow(
-                                    title = strings.sharpen,
-                                    value = String.format(java.util.Locale.US, "%.2f", params.sharpen),
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.SHARPEN,
-                                    onToggle = { expanded = if (expanded == ParamKey.SHARPEN) null else ParamKey.SHARPEN },
-                                    onHelp = { helpKey = ParamKey.SHARPEN },
-                                ) {
-                                    FloatEditor(
-                                        value = params.sharpen,
-                                        range = ParamSpec.SHARPEN_MIN..ParamSpec.SHARPEN_MAX,
-                                        steps = 15,
+                    // 宽屏将常用功能、渲染和高级图形分列，双栏时平衡左右两列的高度。
+                    val renderColumn = if (count == 3) 1 else 0
+                    if (column == renderColumn) {
+                        Column {
+                            Stagger(2) { SectionHeader(strings.groupRenderPerf) }
+                            Stagger(2) {
+                                NteCard(contentPadding = 0.dp) {
+                                    ParamRow(
+                                        title = strings.renderClarity,
+                                        value = ParamSpec.scaleLabel(params.renderScale),
                                         enabled = canEdit,
-                                        onChange = { value -> vm.updateParams { it.copy(sharpen = value) } },
+                                        expanded = expanded == ParamKey.RENDER_SCALE,
+                                        onToggle = { expanded = if (expanded == ParamKey.RENDER_SCALE) null else ParamKey.RENDER_SCALE },
+                                        onHelp = { helpKey = ParamKey.RENDER_SCALE },
+                                    ) {
+                                        ScaleEditor(
+                                            current = params.renderScale,
+                                            enabled = canEdit,
+                                            onChange = { value -> vm.updateParams { it.copy(renderScale = value) } },
+                                        )
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    ParamRow(
+                                        title = strings.frameRate,
+                                        value = if (vm.frameMenu) "" else "${vm.displayedFps}",
+                                        enabled = canEdit && !vm.frameMenu,
+                                        expanded = !vm.frameMenu && expanded == ParamKey.FRAME_RATE,
+                                        onToggle = { expanded = if (expanded == ParamKey.FRAME_RATE) null else ParamKey.FRAME_RATE },
+                                        onHelp = if (vm.frameMenu) null else ({ helpKey = ParamKey.FRAME_RATE }),
+                                        locked = vm.frameMenu,
+                                    ) {
+                                        androidx.compose.runtime.key(vm.channel, vm.useFpsHook) {
+                                            FrameRateEditor(
+                                                current = vm.displayedFps,
+                                                enabled = canEdit && !vm.applying && !vm.checking,
+                                                onPick = vm::selectFps,
+                                                hook = vm.useFpsHook,
+                                                onMode = vm::selectFpsMode,
+                                            )
+                                        }
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    if (vm.supportsFrameMenu) {
+                                        SwitchRow(
+                                            title = strings.expandNteFrameRate,
+                                            checked = vm.frameMenu,
+                                            enabled = canEdit && !vm.useFpsHook && !vm.applying && !vm.checking,
+                                            onCheckedChange = {
+                                                expanded = null
+                                                vm.selectFrameMenu(it)
+                                            },
+                                            onHelp = null,
+                                        )
+                                        DividerThin(startInset = 16.dp)
+                                    }
+                                    antiAliasingRow()
+                                    DividerThin(startInset = 16.dp)
+                                    SwitchRow(
+                                        title = strings.frameGeneration,
+                                        checked = params.frameGeneration,
+                                        enabled = canEdit,
+                                        onCheckedChange = { value -> vm.updateParams { it.copy(frameGeneration = value) } },
+                                        onHelp = { helpKey = ParamKey.FRAME_GENERATION },
                                     )
-                                }
-                                DividerThin(startInset = 16.dp)
-                                ParamRow(
-                                    title = strings.tonePreset,
-                                    value = strings.tonePresetName(TonePreset.currentOf(params)),
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.TONE_PRESET,
-                                    onToggle = { expanded = if (expanded == ParamKey.TONE_PRESET) null else ParamKey.TONE_PRESET },
-                                    onHelp = { helpKey = ParamKey.TONE_PRESET },
-                                ) {
-                                    OptionList(
-                                        options = TonePreset.entries.map { strings.tonePresetName(it) },
-                                        selected = TonePreset.entries.indexOf(TonePreset.currentOf(params)),
+                                    DividerThin(startInset = 16.dp)
+                                    SwitchRow(
+                                        title = strings.anfPatch + anfPatchSuffix,
+                                        checked = anfPatched,
+                                        enabled = canEdit && anfPatchUsable && !vm.applying,
+                                        onCheckedChange = { vm.setAnfPatch(it) },
+                                        onHelp = null,
+                                    )
+                                    // 娴嬭瘯鍔熻兘鎻愮ず锛氱揣璐磋ˉ涓佸紑鍏充笅鏂圭殑灏忕孩瀛?
+                                    Text(
+                                        text = strings.anfPatchNote,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = extra.danger,
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                                    )
+                                    // 鐑洿鎻愰啋锛氶攣浣?.so 浼氭尅浣忕儹鏇村櫒鏇挎崲鏂囦欢锛屾父鎴忎細鍥犳鍚姩鍗抽€€鍑?
+                                    Text(
+                                        text = strings.anfPatchUpdateWarn,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                                    )
+                                    DividerThin(startInset = 16.dp)
+                                    SwitchRow(
+                                        title = strings.anfSr,
+                                        checked = params.anfSr,
                                         enabled = canEdit,
-                                        onSelect = { index ->
-                                            val preset = TonePreset.entries[index]
+                                        onCheckedChange = { value ->
+                                            if (value && !anfPatched) vm.showMessage(strings.anfPatchRequired)
+                                            else vm.updateParams { it.copy(anfSr = value) }
+                                        },
+                                        onHelp = null,
+                                    )
+                                    DividerThin(startInset = 16.dp)
+                                    SwitchRow(
+                                        title = strings.anfFrc,
+                                        checked = params.anfFrc,
+                                        enabled = canEdit,
+                                        onCheckedChange = { value ->
+                                            if (value && !anfPatched) vm.showMessage(strings.anfPatchRequired)
+                                            else vm.updateParams { it.copy(anfFrc = value) }
+                                        },
+                                        onHelp = null,
+                                    )
+                                    DividerThin(startInset = 16.dp)
+                                    SwitchRow(
+                                        title = strings.forceLumen,
+                                        checked = params.forceLumen,
+                                        enabled = canEdit,
+                                        onCheckedChange = { value ->
                                             vm.updateParams {
                                                 it.copy(
-                                                    colorMin = preset.colorMin,
-                                                    colorMid = preset.colorMid,
-                                                    colorMax = preset.colorMax,
+                                                    forceLumen = value,
+                                                    unlockLumenFps = value && it.unlockLumenFps,
+                                                    lumenEnhanced = value && it.lumenEnhanced,
                                                 )
                                             }
                                         },
+                                        onHelp = null,
                                     )
-                                }
-                                DividerThin(startInset = 16.dp)
-                                ParamRow(
-                                    title = strings.colorMin,
-                                    value = String.format(java.util.Locale.US, "%.2f", params.colorMin),
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.COLOR_MIN,
-                                    onToggle = { expanded = if (expanded == ParamKey.COLOR_MIN) null else ParamKey.COLOR_MIN },
-                                    onHelp = { helpKey = ParamKey.COLOR_MIN },
-                                ) {
-                                    FloatEditor(
-                                        value = params.colorMin,
-                                        range = ParamSpec.COLOR_MIN_MIN..ParamSpec.COLOR_MIN_MAX,
-                                        steps = 39,
-                                        enabled = canEdit,
-                                        onChange = { value -> vm.updateParams { it.copy(colorMin = value) } },
-                                    )
-                                }
-                                DividerThin(startInset = 16.dp)
-                                ParamRow(
-                                    title = strings.colorMid,
-                                    value = String.format(java.util.Locale.US, "%.2f", params.colorMid),
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.COLOR_MID,
-                                    onToggle = { expanded = if (expanded == ParamKey.COLOR_MID) null else ParamKey.COLOR_MID },
-                                    onHelp = { helpKey = ParamKey.COLOR_MID },
-                                ) {
-                                    FloatEditor(
-                                        value = params.colorMid,
-                                        range = ParamSpec.COLOR_MID_MIN..ParamSpec.COLOR_MID_MAX,
-                                        steps = 43,
-                                        enabled = canEdit,
-                                        onChange = { value -> vm.updateParams { it.copy(colorMid = value) } },
-                                    )
-                                }
-                                DividerThin(startInset = 16.dp)
-                                ParamRow(
-                                    title = strings.colorHigh,
-                                    value = String.format(java.util.Locale.US, "%.2f", params.colorMax),
-                                    enabled = canEdit,
-                                    expanded = expanded == ParamKey.COLOR_MAX,
-                                    onToggle = { expanded = if (expanded == ParamKey.COLOR_MAX) null else ParamKey.COLOR_MAX },
-                                    onHelp = { helpKey = ParamKey.COLOR_MAX },
-                                ) {
-                                    FloatEditor(
-                                        value = params.colorMax,
-                                        range = ParamSpec.COLOR_MAX_MIN..ParamSpec.COLOR_MAX_MAX,
-                                        steps = 83,
-                                        enabled = canEdit,
-                                        onChange = { value -> vm.updateParams { it.copy(colorMax = value) } },
+                                    DividerThin(startInset = 16.dp)
+                                    SwitchRow(
+                                        title = strings.unlockLumenFps,
+                                        checked = params.unlockLumenFps,
+                                        enabled = canEdit && !vm.applying && (params.forceLumen || params.unlockLumenFps),
+                                        onCheckedChange = { value -> vm.updateParams { it.copy(unlockLumenFps = value) } },
+                                        onHelp = null,
                                     )
                                 }
                             }
                         }
-                    },
-                    trailing = {
-                        Stagger(4) { SectionHeader(strings.groupAdvancedGraphics) }
-                        Stagger(4) {
-                            NteCard(contentPadding = 0.dp) {
-                                ParamRow(
-                                    title = strings.shadowQuality,
-                                    value = strings.qualityTierName(params.shadowQuality),
-                                    enabled = canEdit,
-                                    expanded = if (testingLocked) false else expanded == ParamKey.SHADOW_QUALITY,
-                                    onToggle = {
-                                        if (testingLocked) {
-                                            vm.showMessage(strings.testingLocked)
-                                        } else {
-                                            expanded =
-                                                if (expanded == ParamKey.SHADOW_QUALITY) null else ParamKey.SHADOW_QUALITY
-                                        }
-                                    },
-                                    onHelp = null,
-                                    locked = testingLocked,
-                                ) {
-                                    OptionList(
-                                        options = (0..ParamSpec.QUALITY_TIER_MAX).map { strings.qualityTierName(it) },
-                                        selected = params.shadowQuality,
+                    }
+                    if (column == (if (count == 2) 1 else 0)) {
+                        Column {
+                            Stagger(3) { SectionHeader(strings.groupPictureStyle) }
+                            Stagger(3) {
+                                NteCard(contentPadding = 0.dp) {
+                                    ParamRow(
+                                        title = strings.sharpen,
+                                        value = String.format(java.util.Locale.US, "%.2f", params.sharpen),
                                         enabled = canEdit,
-                                        onSelect = { level -> vm.updateParams { it.copy(shadowQuality = level) } },
+                                        expanded = expanded == ParamKey.SHARPEN,
+                                        onToggle = { expanded = if (expanded == ParamKey.SHARPEN) null else ParamKey.SHARPEN },
+                                        onHelp = { helpKey = ParamKey.SHARPEN },
+                                    ) {
+                                        FloatEditor(
+                                            value = params.sharpen,
+                                            range = ParamSpec.SHARPEN_MIN..ParamSpec.SHARPEN_MAX,
+                                            steps = 15,
+                                            enabled = canEdit,
+                                            onChange = { value -> vm.updateParams { it.copy(sharpen = value) } },
+                                        )
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    ParamRow(
+                                        title = strings.tonePreset,
+                                        value = strings.tonePresetName(TonePreset.currentOf(params)),
+                                        enabled = canEdit,
+                                        expanded = expanded == ParamKey.TONE_PRESET,
+                                        onToggle = { expanded = if (expanded == ParamKey.TONE_PRESET) null else ParamKey.TONE_PRESET },
+                                        onHelp = { helpKey = ParamKey.TONE_PRESET },
+                                    ) {
+                                        OptionList(
+                                            options = TonePreset.entries.map { strings.tonePresetName(it) },
+                                            selected = TonePreset.entries.indexOf(TonePreset.currentOf(params)),
+                                            enabled = canEdit,
+                                            onSelect = { index ->
+                                                val preset = TonePreset.entries[index]
+                                                vm.updateParams {
+                                                    it.copy(
+                                                        colorMin = preset.colorMin,
+                                                        colorMid = preset.colorMid,
+                                                        colorMax = preset.colorMax,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    ParamRow(
+                                        title = strings.colorMin,
+                                        value = String.format(java.util.Locale.US, "%.2f", params.colorMin),
+                                        enabled = canEdit,
+                                        expanded = expanded == ParamKey.COLOR_MIN,
+                                        onToggle = { expanded = if (expanded == ParamKey.COLOR_MIN) null else ParamKey.COLOR_MIN },
+                                        onHelp = { helpKey = ParamKey.COLOR_MIN },
+                                    ) {
+                                        FloatEditor(
+                                            value = params.colorMin,
+                                            range = ParamSpec.COLOR_MIN_MIN..ParamSpec.COLOR_MIN_MAX,
+                                            steps = 39,
+                                            enabled = canEdit,
+                                            onChange = { value -> vm.updateParams { it.copy(colorMin = value) } },
+                                        )
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    ParamRow(
+                                        title = strings.colorMid,
+                                        value = String.format(java.util.Locale.US, "%.2f", params.colorMid),
+                                        enabled = canEdit,
+                                        expanded = expanded == ParamKey.COLOR_MID,
+                                        onToggle = { expanded = if (expanded == ParamKey.COLOR_MID) null else ParamKey.COLOR_MID },
+                                        onHelp = { helpKey = ParamKey.COLOR_MID },
+                                    ) {
+                                        FloatEditor(
+                                            value = params.colorMid,
+                                            range = ParamSpec.COLOR_MID_MIN..ParamSpec.COLOR_MID_MAX,
+                                            steps = 43,
+                                            enabled = canEdit,
+                                            onChange = { value -> vm.updateParams { it.copy(colorMid = value) } },
+                                        )
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    ParamRow(
+                                        title = strings.colorHigh,
+                                        value = String.format(java.util.Locale.US, "%.2f", params.colorMax),
+                                        enabled = canEdit,
+                                        expanded = expanded == ParamKey.COLOR_MAX,
+                                        onToggle = { expanded = if (expanded == ParamKey.COLOR_MAX) null else ParamKey.COLOR_MAX },
+                                        onHelp = { helpKey = ParamKey.COLOR_MAX },
+                                    ) {
+                                        FloatEditor(
+                                            value = params.colorMax,
+                                            range = ParamSpec.COLOR_MAX_MIN..ParamSpec.COLOR_MAX_MAX,
+                                            steps = 83,
+                                            enabled = canEdit,
+                                            onChange = { value -> vm.updateParams { it.copy(colorMax = value) } },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (column == count - 1) {
+                        Column {
+                            Stagger(4) { SectionHeader(strings.groupAdvancedGraphics) }
+                            Stagger(4) {
+                                NteCard(contentPadding = 0.dp) {
+                                    ParamRow(
+                                        title = strings.shadowQuality,
+                                        value = strings.qualityTierName(params.shadowQuality),
+                                        enabled = canEdit,
+                                        expanded = expanded == ParamKey.SHADOW_QUALITY,
+                                        onToggle = { expanded = if (expanded == ParamKey.SHADOW_QUALITY) null else ParamKey.SHADOW_QUALITY },
+                                        onHelp = null,
+                                    ) {
+                                        OptionList(
+                                            options = (0..ParamSpec.QUALITY_TIER_MAX).map { strings.qualityTierName(it) },
+                                            selected = params.shadowQuality,
+                                            enabled = canEdit,
+                                            onSelect = { level -> vm.updateParams { it.copy(shadowQuality = level) } },
+                                        )
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    ParamRow(
+                                        title = strings.reflectionQuality,
+                                        value = strings.qualityTierName(params.reflectionQuality),
+                                        enabled = canEdit,
+                                        expanded = expanded == ParamKey.REFLECTION_QUALITY,
+                                        onToggle = { expanded = if (expanded == ParamKey.REFLECTION_QUALITY) null else ParamKey.REFLECTION_QUALITY },
+                                        onHelp = null,
+                                    ) {
+                                        OptionList(
+                                            options = (0..ParamSpec.QUALITY_TIER_MAX).map { strings.qualityTierName(it) },
+                                            selected = params.reflectionQuality,
+                                            enabled = canEdit,
+                                            onSelect = { level -> vm.updateParams { it.copy(reflectionQuality = level) } },
+                                        )
+                                    }
+                                    DividerThin(startInset = 16.dp)
+                                    SwitchRow(
+                                        title = strings.lumenEnhanced,
+                                        checked = params.forceLumen && params.lumenEnhanced,
+                                        enabled = canEdit && !vm.applying,
+                                        onCheckedChange = { value ->
+                                            if (!params.forceLumen) vm.showMessage(strings.lumenRequired)
+                                            else vm.updateParams { it.copy(lumenEnhanced = value) }
+                                        },
+                                        onHelp = { helpKey = ParamKey.LUMEN_ENHANCED },
+                                    )
+                                    DividerThin(startInset = 16.dp)
+                                    DistanceRow(
+                                        key = ParamKey.DIST_VIEW,
+                                        title = strings.distView,
+                                        level = params.distView,
+                                        enabled = canEdit,
+                                        expanded = expanded,
+                                        onToggle = {
+                                            expanded = if (expanded == ParamKey.DIST_VIEW) null else ParamKey.DIST_VIEW
+                                        },
+                                        onSelect = { value -> vm.updateParams { it.copy(distView = value) } },
+                                    )
+                                    DividerThin(startInset = 16.dp)
+                                    DistanceRow(
+                                        key = ParamKey.DIST_FOLIAGE,
+                                        title = strings.distFoliage,
+                                        level = params.distFoliage,
+                                        enabled = canEdit,
+                                        expanded = expanded,
+                                        onToggle = {
+                                            expanded = if (expanded == ParamKey.DIST_FOLIAGE) null else ParamKey.DIST_FOLIAGE
+                                        },
+                                        onSelect = { value -> vm.updateParams { it.copy(distFoliage = value) } },
+                                    )
+                                    DividerThin(startInset = 16.dp)
+                                    DistanceRow(
+                                        key = ParamKey.DIST_MESH_LOD,
+                                        title = strings.distMeshLod,
+                                        level = params.distMeshLod,
+                                        enabled = canEdit,
+                                        expanded = expanded,
+                                        onToggle = {
+                                            expanded = if (expanded == ParamKey.DIST_MESH_LOD) null else ParamKey.DIST_MESH_LOD
+                                        },
+                                        onSelect = { value -> vm.updateParams { it.copy(distMeshLod = value) } },
+                                    )
+                                    DividerThin(startInset = 16.dp)
+                                    DistanceRow(
+                                        key = ParamKey.DIST_STREAMING,
+                                        title = strings.distStreaming,
+                                        level = params.distStreaming,
+                                        enabled = canEdit,
+                                        expanded = expanded,
+                                        onToggle = {
+                                            expanded = if (expanded == ParamKey.DIST_STREAMING) null else ParamKey.DIST_STREAMING
+                                        },
+                                        onSelect = { value -> vm.updateParams { it.copy(distStreaming = value) } },
                                     )
                                 }
-                                DividerThin(startInset = 16.dp)
+                            }
+                        }
+                    }
+                    if (column == renderColumn) {
+                        Column {
+                            Stagger(4) { SectionHeader(strings.groupMemory) }
+                            NteCard(contentPadding = if (tablet) 0.dp else dimens.cardPadding) {
+                                val poolOptions = ParamSpec.streamingPoolOptions
                                 ParamRow(
-                                    title = strings.reflectionQuality,
-                                    value = strings.qualityTierName(params.reflectionQuality),
+                                    title = strings.streamingPool,
+                                    value = strings.streamingPoolName(params.streamingPoolMb),
                                     enabled = canEdit,
-                                    expanded = if (testingLocked) false else expanded == ParamKey.REFLECTION_QUALITY,
+                                    expanded = expanded == ParamKey.STREAMING_POOL,
                                     onToggle = {
-                                        if (testingLocked) {
-                                            vm.showMessage(strings.testingLocked)
-                                        } else {
-                                            expanded = if (expanded == ParamKey.REFLECTION_QUALITY) {
-                                                null
-                                            } else {
-                                                ParamKey.REFLECTION_QUALITY
-                                            }
-                                        }
+                                        expanded = if (expanded == ParamKey.STREAMING_POOL) null else ParamKey.STREAMING_POOL
                                     },
-                                    onHelp = null,
-                                    locked = testingLocked,
+                                    onHelp = { helpKey = ParamKey.STREAMING_POOL },
                                 ) {
                                     OptionList(
-                                        options = (0..ParamSpec.QUALITY_TIER_MAX).map { strings.qualityTierName(it) },
-                                        selected = params.reflectionQuality,
-                                        enabled = canEdit,
-                                        onSelect = { level -> vm.updateParams { it.copy(reflectionQuality = level) } },
-                                    )
-                                }
-                                DividerThin(startInset = 16.dp)
-                                ParamRow(
-                                    title = strings.lightingEffects,
-                                    value = if (params.lightingEffects) strings.qualityTierName(2) else strings.off,
-                                    enabled = canEdit,
-                                    expanded = if (testingLocked) false else expanded == ParamKey.LIGHTING_EFFECTS,
-                                    onToggle = {
-                                        if (testingLocked) {
-                                            vm.showMessage(strings.testingLocked)
-                                        } else {
-                                            expanded = if (expanded == ParamKey.LIGHTING_EFFECTS) {
-                                                null
-                                            } else {
-                                                ParamKey.LIGHTING_EFFECTS
-                                            }
-                                        }
-                                    },
-                                    onHelp = null,
-                                    locked = testingLocked,
-                                ) {
-                                    OptionList(
-                                        options = listOf(strings.off, strings.qualityTierName(2)),
-                                        selected = if (params.lightingEffects) 1 else 0,
+                                        options = poolOptions.map { strings.streamingPoolName(it) },
+                                        selected = poolOptions.indexOf(params.streamingPoolMb).coerceAtLeast(0),
                                         enabled = canEdit,
                                         onSelect = { index ->
-                                            vm.updateParams { it.copy(lightingEffects = index == 1) }
+                                            vm.updateParams { it.copy(streamingPoolMb = poolOptions[index]) }
                                         },
                                     )
                                 }
                                 DividerThin(startInset = 16.dp)
-                                DistanceRow(
-                                    key = ParamKey.DIST_VIEW,
-                                    title = strings.distView,
-                                    level = params.distView,
+                                val biasOptions = listOf(0, 1, 2)
+                                ParamRow(
+                                    title = strings.streamingMipBias,
+                                    value = strings.streamingMipBiasName(params.streamingMipBias),
                                     enabled = canEdit,
-                                    expanded = expanded,
+                                    expanded = expanded == ParamKey.STREAMING_MIP_BIAS,
                                     onToggle = {
-                                        expanded = if (expanded == ParamKey.DIST_VIEW) null else ParamKey.DIST_VIEW
+                                        expanded = if (expanded == ParamKey.STREAMING_MIP_BIAS) null else ParamKey.STREAMING_MIP_BIAS
                                     },
-                                    onSelect = { value -> vm.updateParams { it.copy(distView = value) } },
-                                )
+                                    onHelp = { helpKey = ParamKey.STREAMING_MIP_BIAS },
+                                ) {
+                                    OptionList(
+                                        options = biasOptions.map { strings.streamingMipBiasName(it) },
+                                        selected = biasOptions.indexOf(params.streamingMipBias).coerceAtLeast(0),
+                                        enabled = canEdit,
+                                        onSelect = { index ->
+                                            vm.updateParams { it.copy(streamingMipBias = biasOptions[index]) }
+                                        },
+                                    )
+                                }
                                 DividerThin(startInset = 16.dp)
-                                DistanceRow(
-                                    key = ParamKey.DIST_FOLIAGE,
-                                    title = strings.distFoliage,
-                                    level = params.distFoliage,
+                                SwitchRow(
+                                    title = strings.streamingDropMips,
+                                    checked = params.streamingDropMips,
                                     enabled = canEdit,
-                                    expanded = expanded,
-                                    onToggle = {
-                                        expanded = if (expanded == ParamKey.DIST_FOLIAGE) null else ParamKey.DIST_FOLIAGE
-                                    },
-                                    onSelect = { value -> vm.updateParams { it.copy(distFoliage = value) } },
+                                    onCheckedChange = { v -> vm.updateParams { it.copy(streamingDropMips = v) } },
+                                    onHelp = { helpKey = ParamKey.STREAMING_DROP_MIPS },
                                 )
-                                DividerThin(startInset = 16.dp)
-                                DistanceRow(
-                                    key = ParamKey.DIST_MESH_LOD,
-                                    title = strings.distMeshLod,
-                                    level = params.distMeshLod,
-                                    enabled = canEdit,
-                                    expanded = expanded,
-                                    onToggle = {
-                                        expanded = if (expanded == ParamKey.DIST_MESH_LOD) null else ParamKey.DIST_MESH_LOD
-                                    },
-                                    onSelect = { value -> vm.updateParams { it.copy(distMeshLod = value) } },
-                                )
-                                DividerThin(startInset = 16.dp)
-                                DistanceRow(
-                                    key = ParamKey.DIST_STREAMING,
-                                    title = strings.distStreaming,
-                                    level = params.distStreaming,
-                                    enabled = canEdit,
-                                    expanded = expanded,
-                                    onToggle = {
-                                        expanded = if (expanded == ParamKey.DIST_STREAMING) null else ParamKey.DIST_STREAMING
-                                    },
-                                    onSelect = { value -> vm.updateParams { it.copy(distStreaming = value) } },
-                                )
-                                DividerThin(startInset = 16.dp)
-                                DistanceRow(
-                                    key = ParamKey.DIST_FOLIAGE_DENSITY,
-                                    title = strings.distFoliageDensity,
-                                    level = params.distFoliageDensity,
-                                    enabled = canEdit,
-                                    expanded = if (testingLocked) null else expanded,
-                                    onToggle = {
-                                        if (testingLocked) {
-                                            vm.showMessage(strings.testingLocked)
-                                        } else {
-                                            expanded = if (expanded == ParamKey.DIST_FOLIAGE_DENSITY) {
-                                                null
-                                            } else {
-                                                ParamKey.DIST_FOLIAGE_DENSITY
-                                            }
-                                        }
-                                    },
-                                    onSelect = { value -> vm.updateParams { it.copy(distFoliageDensity = value) } },
-                                    locked = testingLocked,
-                                )
-                                DividerThin(startInset = 16.dp)
-                                DistanceRow(
-                                    key = ParamKey.DIST_SKEL_LOD_RADIUS,
-                                    title = strings.distSkelLodRadius,
-                                    level = params.distSkelLodRadius,
-                                    enabled = canEdit,
-                                    expanded = expanded,
-                                    onToggle = {
-                                        expanded = if (expanded == ParamKey.DIST_SKEL_LOD_RADIUS) {
-                                            null
-                                        } else {
-                                            ParamKey.DIST_SKEL_LOD_RADIUS
-                                        }
-                                    },
-                                    onSelect = { value -> vm.updateParams { it.copy(distSkelLodRadius = value) } },
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(20.dp))
-                        Stagger(4) { SectionHeader(strings.groupMemory) }
-                        NteCard {
-                            val poolOptions = listOf(0, 1024, 1536, 2048, 3072, 4096, 6144)
-                            ParamRow(
-                                title = strings.streamingPool,
-                                value = strings.streamingPoolName(params.streamingPoolMb),
-                                enabled = canEdit,
-                                expanded = expanded == ParamKey.STREAMING_POOL,
-                                onToggle = {
-                                    expanded = if (expanded == ParamKey.STREAMING_POOL) null else ParamKey.STREAMING_POOL
-                                },
-                                onHelp = { helpKey = ParamKey.STREAMING_POOL },
-                            ) {
-                                OptionList(
-                                    options = poolOptions.map { strings.streamingPoolName(it) },
-                                    selected = poolOptions.indexOf(params.streamingPoolMb).coerceAtLeast(0),
-                                    enabled = canEdit,
-                                    onSelect = { index ->
-                                        vm.updateParams { it.copy(streamingPoolMb = poolOptions[index]) }
-                                    },
-                                )
-                            }
-                            DividerThin(startInset = 16.dp)
-                            val biasOptions = listOf(0, 1, 2)
-                            ParamRow(
-                                title = strings.streamingMipBias,
-                                value = strings.streamingMipBiasName(params.streamingMipBias),
-                                enabled = canEdit,
-                                expanded = expanded == ParamKey.STREAMING_MIP_BIAS,
-                                onToggle = {
-                                    expanded = if (expanded == ParamKey.STREAMING_MIP_BIAS) null else ParamKey.STREAMING_MIP_BIAS
-                                },
-                                onHelp = { helpKey = ParamKey.STREAMING_MIP_BIAS },
-                            ) {
-                                OptionList(
-                                    options = biasOptions.map { strings.streamingMipBiasName(it) },
-                                    selected = biasOptions.indexOf(params.streamingMipBias).coerceAtLeast(0),
-                                    enabled = canEdit,
-                                    onSelect = { index ->
-                                        vm.updateParams { it.copy(streamingMipBias = biasOptions[index]) }
-                                    },
-                                )
-                            }
-                            DividerThin(startInset = 16.dp)
-                            SwitchRow(
-                                title = strings.streamingDropMips,
-                                checked = params.streamingDropMips,
-                                enabled = canEdit,
-                                onCheckedChange = { v -> vm.updateParams { it.copy(streamingDropMips = v) } },
-                                onHelp = { helpKey = ParamKey.STREAMING_DROP_MIPS },
-                            )
-                        }
-                    },
-                )
-
-                Spacer(Modifier.height(12.dp))
-                TextButton(
-                    onClick = { vm.initializeConfig() },
-                    enabled = canEdit && !vm.applying,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(strings.rewriteConfig, color = MaterialTheme.colorScheme.primary)
-                }
-                TextButton(
-                    onClick = { showResetDialog = true },
-                    enabled = canEdit && !vm.applying,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(strings.restoreDefaults, color = extra.danger)
-                }
-            }
-
-            Spacer(Modifier.height(130.dp))
-        }
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Transparent,
-                            MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                            MaterialTheme.colorScheme.background,
-                        ),
-                    ),
-                )
-                .padding(horizontal = dimens.pagePadding, vertical = 12.dp),
-            horizontalAlignment = Alignment.End,
-        ) {
-            // 鍒濆鍖栨寜閽笌搴旂敤/鍚姩鍙屾寜閽箣闂村钩婊戜氦鎺ワ紝涓嶅啀鐬垏
-            AnimatedContent(
-                targetState = initialized,
-                modifier = if (tablet) Modifier.widthIn(max = 510.dp) else Modifier,
-                transitionSpec = {
-                    (fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 3 })
-                        .togetherWith(fadeOut(tween(150)) + slideOutVertically(tween(200)) { -it / 4 })
-                },
-                label = "bottomAction",
-            ) { isInitialized ->
-            if (!isInitialized) {
-                PrimaryActionButton(
-                    text = strings.initAction,
-                    enabled = installed && vm.root.granted && vm.lspActive,
-                    loading = vm.applying,
-                    onClick = { vm.initializeConfig() },
-                )
-            } else {
-                Column {
-                AnimatedVisibility(
-                    visible = vm.dirtyCount > 0,
-                    enter = fadeIn(tween(200)) + expandVertically(tween(240)),
-                    exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
-                ) {
-                    Text(
-                        text = strings.undoChangesTitle.format(vm.dirtyCount),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            if (vm.settings.skipCountdown) vm.applyConfig() else showApplyDialog = true
-                        },
-                        enabled = canEdit && vm.dirtyCount > 0 && !vm.applying,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        // 杞湀涓庢枃瀛椾氦鍙夋贰鎹紝瀹藉害绋冲畾涓嶈烦鍔?
-                        AnimatedContent(
-                            targetState = vm.applying,
-                            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                            label = "applyBtnContent",
-                        ) { busy ->
-                            if (busy) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                )
-                            } else {
-                                Text(strings.applyChanges, fontSize = 15.sp)
                             }
                         }
                     }
-                    OutlinedButton(
-                        onClick = { vm.launchGame() },
-                        enabled = vm.canLaunchGame && !vm.applying,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(16.dp),
+                }
+            }
+            if (initialized && !wideFooter) {
+                Spacer(Modifier.height(12.dp))
+                VersionGate { resetActions(Modifier.fillMaxWidth()) }
+            }
+            Spacer(Modifier.height(if (tablet) 32.dp else 130.dp))
+        }
+
+        VersionGate(Modifier.align(Alignment.BottomCenter)) {
+            Row(
+                modifier = Modifier
+                    .onSizeChanged { if (tablet) footerHeight = with(density) { it.height.toDp() } }
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Transparent,
+                                MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                                MaterialTheme.colorScheme.background,
+                            ),
+                        ),
+                    )
+                    .padding(horizontal = dimens.pagePadding, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (wideFooter && initialized) {
+                    resetActions(Modifier)
+                    Spacer(Modifier.weight(1f))
+                }
+                AnimatedContent(
+                    targetState = initialized,
+                    modifier = if (tablet) Modifier.widthIn(max = 510.dp) else Modifier,
+                    transitionSpec = {
+                        (fadeIn(tween(240)) + slideInVertically(tween(300)) { it / 3 })
+                            .togetherWith(fadeOut(tween(150)) + slideOutVertically(tween(200)) { -it / 4 })
+                    },
+                    label = "bottomAction",
+                ) { isInitialized ->
+                if (!isInitialized) {
+                    PrimaryActionButton(
+                        text = strings.initAction,
+                        enabled = installed && vm.root.granted && vm.lspActive,
+                        loading = vm.applying,
+                        onClick = { vm.initializeConfig() },
+                    )
+                } else {
+                    Column {
+                    AnimatedVisibility(
+                        visible = vm.dirtyCount > 0 || repair,
+                        enter = fadeIn(tween(200)) + expandVertically(tween(240)),
+                        exit = fadeOut(tween(120)) + shrinkVertically(tween(160)),
                     ) {
                         Text(
-                            text = strings.launchGame,
-                            fontSize = 15.sp,
-                            color = if (vm.canLaunchGame) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                            },
+                            text = if (repair) strings.repairProfile else strings.undoChangesTitle.format(vm.dirtyCount),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(bottom = 8.dp),
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                if (vm.settings.skipCountdown) vm.applyConfig() else showApplyDialog = true
+                            },
+                            enabled = canEdit && (vm.dirtyCount > 0 || repair) && !vm.applying,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            // 杞湀涓庢枃瀛椾氦鍙夋贰鎹紝瀹藉害绋冲畾涓嶈烦鍔?
+                            AnimatedContent(
+                                targetState = vm.applying,
+                                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                label = "applyBtnContent",
+                            ) { busy ->
+                                if (busy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                    )
+                                } else {
+                                    Text(strings.applyChanges, fontSize = 15.sp)
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { vm.launchGame() },
+                            enabled = vm.canLaunchGame && !vm.applying,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                        ) {
+                            Text(
+                                text = strings.launchGame,
+                                fontSize = 15.sp,
+                                color = if (vm.canLaunchGame) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                },
+                            )
+                        }
+                    }
                     }
                 }
                 }
             }
-            }
-        }
 
-        NteToast(
-            text = toast,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 96.dp),
-        )
+        }
     }
 
     if (showServerSheet) {
@@ -925,6 +930,8 @@ internal fun ParamRow(
     onToggle: () -> Unit,
     onHelp: (() -> Unit)?,
     locked: Boolean = false,
+    valueLeading: (@Composable () -> Unit)? = null,
+    onLockedClick: (() -> Unit)? = null,
     editor: @Composable () -> Unit,
 ) {
     val dimens = LocalNteDimens.current
@@ -937,8 +944,9 @@ internal fun ParamRow(
     )
     val rotation = rotationFor(expanded)
     // 鎸変笅鏁磋杞诲井鍥炲脊锛屽拰 SwitchRow / 鍗＄墖淇濇寔鍚屼竴濂楁墜鎰?
+    val interactive = enabled || onLockedClick != null
     val rowScale by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.992f else 1f,
+        targetValue = if (pressed && interactive) 0.992f else 1f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 820f),
         label = "paramRowScale",
     )
@@ -953,53 +961,53 @@ internal fun ParamRow(
                     scaleY = rowScale
                 }
                 .then(
-                    if (enabled) {
-                        Modifier.clickable(
+                    when {
+                        enabled -> Modifier.clickable(
                             interactionSource = interaction,
                             indication = androidx.compose.material3.ripple(),
                             onClick = onToggle,
                         )
-                    } else {
-                        Modifier
+                        onLockedClick != null -> Modifier.clickable(
+                            interactionSource = interaction,
+                            indication = androidx.compose.material3.ripple(),
+                            onClick = onLockedClick,
+                        )
+                        else -> Modifier
                     },
                 )
                 .padding(horizontal = 16.dp, vertical = dimens.rowVertical),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            val titleColor = if (locked) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                else MaterialTheme.colorScheme.onSurface
+            if (valueLeading != null) {
+                // 方案名称可能很长，在窄屏上也给标题与状态留出完整的一行。
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, style = MaterialTheme.typography.bodyLarge, color = titleColor)
+                        Spacer(Modifier.width(8.dp))
+                        valueLeading()
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = titleColor)
+                AnimatedContent(
+                    targetState = value,
+                    contentKey = { if (expanded) "editing" else it },
+                    transitionSpec = {
+                        (slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(200)))
+                            .togetherWith(slideOutVertically(tween(150)) { -it / 2 } + fadeOut(tween(110)))
+                    },
+                    label = "paramValue",
+                ) { text ->
                     Text(
-                        title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (locked) {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        text = text,
+                        style = NumericStyle.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize),
+                        color = if (enabled || locked) titleColor else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            // 鏁板€煎垏鎹㈡椂涓婁笅婊戝姩浜ゆ浛锛屽儚婊氳疆涓€鏍凤紝鏀瑰畬鑳界珛鍒荤湅鍒板弽棣?
-            AnimatedContent(
-                targetState = value,
-                transitionSpec = {
-                    (
-                        slideInVertically(tween(200)) { it / 2 } + fadeIn(tween(200))
-                        ).togetherWith(
-                        slideOutVertically(tween(150)) { -it / 2 } + fadeOut(tween(110)),
-                    )
-                },
-                label = "paramValue",
-            ) { text ->
-                Text(
-                    text = text,
-                    style = NumericStyle.copy(fontSize = MaterialTheme.typography.titleMedium.fontSize),
-                    color = when {
-                        locked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                        enabled -> MaterialTheme.colorScheme.onSurface
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
             }
             Spacer(Modifier.width(6.dp))
             Icon(
@@ -1121,6 +1129,7 @@ internal fun OptionList(
     options: List<String>,
     selected: Int,
     enabled: Boolean,
+    itemEnabled: (Int) -> Boolean = { true },
     onSelect: (Int) -> Unit,
 ) {
     Column(
@@ -1142,7 +1151,7 @@ internal fun OptionList(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(rowBg)
-                    .pressScale(enabled = enabled, scaleDown = 0.985f) { onSelect(index) }
+                    .pressScale(enabled = enabled && itemEnabled(index), scaleDown = 0.985f) { onSelect(index) }
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1172,8 +1181,14 @@ internal fun OptionList(
 }
 
 @Composable
-private fun FrameRateEditor(current: Int, enabled: Boolean, onPick: (Int) -> Unit) {
-    var custom by remember { mutableStateOf("") }
+private fun FrameRateEditor(
+    current: Int,
+    enabled: Boolean,
+    onPick: (Int) -> Unit,
+    hook: Boolean,
+    onMode: (Boolean) -> Unit,
+) {
+    var custom by remember { mutableStateOf(if (current in ParamSpec.frameRateOptions) "" else current.toString()) }
     var customMode by remember { mutableStateOf(current !in ParamSpec.frameRateOptions) }
 
     Column(Modifier.padding(bottom = 12.dp)) {
@@ -1185,6 +1200,7 @@ private fun FrameRateEditor(current: Int, enabled: Boolean, onPick: (Int) -> Uni
                 NteChoiceButton(
                     label = "$option",
                     selected = !customMode && current == option,
+                    enabled = enabled,
                     height = 38.dp,
                     onClick = {
                         customMode = false
@@ -1195,6 +1211,7 @@ private fun FrameRateEditor(current: Int, enabled: Boolean, onPick: (Int) -> Uni
             NteChoiceButton(
                 label = LocalStrings.current.custom,
                 selected = customMode,
+                enabled = enabled,
                 height = 38.dp,
                 onClick = {
                     customMode = true
@@ -1217,11 +1234,18 @@ private fun FrameRateEditor(current: Int, enabled: Boolean, onPick: (Int) -> Uni
                     },
                     enabled = enabled,
                     singleLine = true,
-                    label = { Text("30鈥?40") },
+                    label = { Text("30–240") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.width(140.dp),
                 )
             }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            NteChoiceButton("方案A", !hook, Modifier.weight(1f), 38.dp, enabled) { onMode(false) }
+            NteChoiceButton("方案B", hook, Modifier.weight(1f), 38.dp, enabled) { onMode(true) }
         }
     }
 }
@@ -1236,7 +1260,7 @@ private fun SliderColors() = SliderDefaults.colors(
 )
 
 @Composable
-private fun ScaleEditor(current: Float, enabled: Boolean, onChange: (Float) -> Unit) {
+internal fun ScaleEditor(current: Float, enabled: Boolean, onChange: (Float) -> Unit) {
     val strings = LocalStrings.current
     val extra = LocalNteExtra.current
     Column(Modifier.padding(bottom = 12.dp)) {
@@ -1265,11 +1289,12 @@ private fun ScaleEditor(current: Float, enabled: Boolean, onChange: (Float) -> U
 }
 
 @Composable
-private fun FloatEditor(
+internal fun FloatEditor(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     steps: Int,
     enabled: Boolean,
+    format: (Float) -> String = { String.format(java.util.Locale.US, "%.2f", it) },
     onChange: (Float) -> Unit,
 ) {
     Column(Modifier.padding(bottom = 12.dp)) {
@@ -1283,12 +1308,12 @@ private fun FloatEditor(
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
-                String.format(java.util.Locale.US, "%.2f", range.start),
+                format(range.start),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                String.format(java.util.Locale.US, "%.2f", range.endInclusive),
+                format(range.endInclusive),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1315,6 +1340,7 @@ private fun ApplyConfirmDialog(vm: AppViewModel, onDismiss: () -> Unit, onConfir
         title = { Text(strings.confirmApplyTitle) },
         text = {
             Column {
+                if (vm.snapshot?.needsProfileRepair == true) Text(strings.repairProfile)
                 diffs.forEach { diff ->
                     Text(
                         strings.diffLine(diff),
@@ -1358,11 +1384,9 @@ private fun ResetConfirmDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
         }
     }
 
-    // 寮圭獥鍙暀鎸夐挳锛氭爣棰樺拰姝ｆ枃鍏ㄩ儴鍘绘帀
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = null,
-        text = null,
+        text = { Text(strings.clearChangesPrompt) },
         confirmButton = {
             TextButton(onClick = onConfirm, enabled = countdown == 0) {
                 Text(

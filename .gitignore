@@ -1,40 +1,80 @@
-# Gradle / Android 构建产物
+# 构建产物和开发环境
 .gradle/
 .kotlin/
 build/
-app/build/
+app/build*/
+out/
+.idea/
+.vscode/
 *.iml
+.DS_Store
+Thumbs.db
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.apks
+*.idsig
+*.aar
+*.dex
+*.class
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+!app/libs/libxposed-api-102.jar
 
-# 本机环境与签名（永不入库）
+# 本机配置和签名材料
 local.properties
 keystore/
 keystore.properties
-*.p12
-*.jks
-*.keystore
-
-# 内置 UE 配置（永不入库）
-config-src/
-app/src/main/assets/config/
-
-# IDE
-.idea/
-.DS_Store
-Thumbs.db
-
-# 运行期数据
-*.db
-*.log
-captures/
-.externalNativeBuild/
-.cxx/
-
-# Local credentials and build outputs
+signing.properties
+secrets.properties
 .env
 .env.*
-*.pem
 *.key
-*.apk
-*.aab
+*.pem
+*.cer
+*.der
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+*.mobileprovision
+google-services.json
+config-src/
+config-private/
+
+# 本地素材、预设和预编译模块
+app/src/main/jniLibs/
+app/src/main/assets/*
+!app/src/main/assets/licenses/
+!app/src/main/assets/silver/
+app/src/main/res/drawable*/mod_*.webp
+*.so
+*.dll
+*.bin
+*.pbd
+*.xor
+*.mp3
+*.wem
+*.ini
+
+# 运行记录、测试样本和临时备份
+captures/
+screenshots/
+backups/
+*.log
+*.db
 *.db-wal
 *.db-shm
+*.sqlite*
+*.hprof
+*.dmp
+*.trace
+*.bak
+*.tmp
+*.zip
+*.7z
+*.rar
+*.tar
+*.gz

@@ -31,7 +31,6 @@ object DeviceProfileProbe {
      */
     private const val MAX_LINES = 6_000
 
-    private const val FILE_MARK = "@@F:"
     private val PROFILE_NAME = Regex("[A-Za-z0-9_.-]+")
 
     /** 从一段（可能是多行）文本里取最后一次选择结果。 */
@@ -39,40 +38,19 @@ object DeviceProfileProbe {
         .mapNotNull { it.groupValues.getOrNull(1)?.trim() }
         .lastOrNull { it.matches(PROFILE_NAME) }
 
-    /** 逐行解密后再解析；日志若本来就是明文，直接按原文兜底。 */
-    fun fromEncrypted(raw: String): String? {
-        // 明文兜底：正则扫描一次成本可以忽略，也能覆盖未来不加密的日志
-        parse(raw)?.let { return it }
-        var found: String? = null
-        GameIniCipher.decryptEachLine(raw, MAX_LINES) { line ->
-            parse(line)?.let { found = it }
-            true
+    /** 按时间读，避免旧目录遮住本次启动。 */
+    fun probe(logDirs: List<String>): String? {
+        val paths = logDirs.joinToString(" ") {
+            val dir = Shell.quote(it)
+            "$dir/HT.log $dir/HT-backup-*.log"
         }
-        return found
-    }
-
-    /** 当前日志尚未写出档案名时，继续尝试最近的备份。 */
-    fun probe(logDir: String): String? =
-        probeLog(logDir, latestBackup = false) ?: probeLog(logDir, latestBackup = true)
-
-    private fun probeLog(logDir: String, latestBackup: Boolean): String? {
-        val script = buildString {
-            appendLine("D=${Shell.quote(logDir)}")
-            if (latestBackup) {
-                appendLine("F=\$(ls -t \"\$D\"/HT-backup-*.log 2>/dev/null | head -1)")
-            } else {
-                appendLine("F=\"\$D/HT.log\"")
-            }
-            appendLine("if [ -n \"\$F\" ] && [ -f \"\$F\" ]; then echo \"$FILE_MARK\$F\"; head -n $MAX_LINES \"\$F\"; fi")
+        val listing = Shell.run("ls -1t $paths 2>/dev/null | head -4").stdout
+        for (path in listing.lineSequence().filter { it.isNotBlank() }) {
+            val raw = Shell.run("head -n $MAX_LINES ${Shell.quote(path)}", 25_000).stdout
+            val profile = parse(raw) ?: continue
+            Logx.i(Logx.Module.CONFIG, "机型档案", "$profile（$path）")
+            return profile
         }
-        val output = Shell.run(script, 25_000).stdout
-        val mark = output.indexOf(FILE_MARK)
-        if (mark < 0) return null
-        val start = output.indexOf('\n', mark + FILE_MARK.length)
-        if (start < 0) return null
-        val path = output.substring(mark + FILE_MARK.length, start).trim()
-        return fromEncrypted(output.substring(start + 1))?.also {
-            Logx.i(Logx.Module.CONFIG, "机型档案", "$it（${path.substringAfterLast('/')}）")
-        }
+        return null
     }
 }

@@ -1,5 +1,7 @@
 package com.yunxi.ntegfx.core.root
 
+import com.yunxi.ntegfx.data.GameVersionNotice
+
 /**
  * ANF 二进制补丁。
  *
@@ -7,8 +9,7 @@ package com.yunxi.ntegfx.core.root
  * 使设置界面里出现 `ANF 超分` / `ANF 插帧` 两个开关。
  *
  * 三个必须知道的事实（都经过实测）：
- * 1. 游戏**不读** `/data/app/.../lib/arm64/libUnreal.so`，真正 mmap 的是
- *    `/data/data/<pkg>/app_libs/HT/So/arm64-v8a/libUnreal.so`；
+ * 1. 只改 app_libs 中的热更副本。缺失时游戏可回退 APK 自带库，不能修改安装目录。
  * 2. 这份文件每次启动都会被游戏原地重写回原样，所以打完补丁必须 `chattr +i`；
  * 3. 线上存在两份构建，代码整体位移，必须按文件大小挑偏移，并按原字节校验。
  *
@@ -21,13 +22,16 @@ object AnfPatcher {
         262_547_776L to 0x861C8AC, // app_libs 热更新构建（2026-11 线上，真身）
         262_277_952L to 0x860F77C, // APK 构建（游戏不加载，兜底）
         262_496_000L to 0x861D1D0, // 2026-11-26 热更构建（文件偏移 0x86191D0）
+        262_500_416L to 0x861D1D0,
+        274_261_632L to 0x8329A5C, // 1.6 热更 805fc840
+        274_267_072L to 0x87CE374, // 1.6 基包 82bb1fde（仅 app_libs 中的副本）
     )
 
     /**
      * 特征码：函数**内部 +8** 处开始的 40 字节。以下构建的原始序言完全一致。
      *
      * 为什么不用文件大小白名单就完了：游戏每次更新，`.so` 大小都会变，
-     * 白名单一过期就全量用户报「该版本不支持」。
+     * 白名单过期会让所有用户看到版本不兼容提示。
      *
      * 这几份构建在函数处前 100 字节几乎逐字节一致，只有内部 BL 的相对偏移
      * （总位移导致）不同，所以可以拿它当跨版本指纹，扫到就定位到函数。
@@ -44,8 +48,25 @@ object AnfPatcher {
             "080400511f090071630000546affff97",
     )
 
+    // 1.6 只匹配完整指纹，保留两条 BL 的精确编码。
+    private val signatures16 = mapOf(
+        274_261_632L to "fdc30091f44f04a954d03bd5881640f9a8831ff881cd7f97080400511f09007163000054ecfdff97",
+        274_267_072L to "fdc30091f44f04a954d03bd5881640f9a8831ff873336d97080400511f090071630000546affff97",
+    )
+
+    internal val fingerprints = SIGS + signatures16.values
+
+    private fun matchesSignature(code: String): Boolean {
+        val tail = code.drop(HEADER_SIZE * 2)
+        return tail in fingerprints
+    }
+
     /** 特征码定位结果缓存：size|mtime|offset，避免每次进配置页都扫一遍 260MB。 */
-    private const val CACHE_FILE = "/data/local/tmp/ntegfx_anf_offset.txt"
+    private fun cacheFile(path: String): String {
+        val pkg = path.removePrefix("/data/data/").substringBefore('/')
+        require(pkg.matches(Regex("[A-Za-z0-9._]+")))
+        return "/data/local/tmp/ntegfx_anf_offset_$pkg.txt"
+    }
 
     private const val TEXT_DELTA = 0x4000L
 
@@ -95,27 +116,19 @@ object AnfPatcher {
         val mtime = fields.getOrNull(1)?.toLongOrNull() ?: 0L
 
         val known = BUILDS[size]
-        val off: Long
-        var note: String? = null
-        if (known != null) {
-            off = known - TEXT_DELTA
-        } else {
-            // 未登记的构建：按特征码在文件里现场定位
-            val located = locateBySignature(path, size, mtime)
-            if (located == null) {
-                return Status(
-                    State.UNSUPPORTED_BUILD, path, size,
-                    detail = "该构建（$size 字节）里没找到 ANF 特征码，可能这版改动过该函数，暂不支持",
-                )
-            }
-            off = located
-            note = "按特征码定位（未登记构建 $size）"
-        }
-
-        val code = readHex(path, off, HEADER_SIZE + SIGNATURE_SIZE)
+        val direct = known?.let { it - TEXT_DELTA }
+        val probe = direct?.let { readHex(path, it, HEADER_SIZE + SIGNATURE_SIZE) }
+        val matched = probe != null && matchesSignature(probe)
+        val off = if (matched) checkNotNull(direct) else locateBySignature(path, size, mtime)
+            ?: return Status(
+                if (known == null) State.UNSUPPORTED_BUILD else State.UNKNOWN, path, size,
+                detail = if (known == null) GameVersionNotice.ZH else "该版本不支持",
+            )
+        val note = if (matched) null else "按特征码定位（未登记构建 $size）"
+        val code = if (matched) checkNotNull(probe) else readHex(path, off, HEADER_SIZE + SIGNATURE_SIZE)
         val hex = code.take(HEADER_SIZE * 2)
         val state = when {
-            code.drop(HEADER_SIZE * 2) !in SIGS -> State.UNKNOWN
+            !matchesSignature(code) -> State.UNKNOWN
             hex == PATCH_HEX -> State.PATCHED
             hex == ORIGINAL_HEX -> State.PRISTINE
             else -> State.UNKNOWN
@@ -130,63 +143,19 @@ object AnfPatcher {
      * 多个特征码依次尝试：某个构建的指纹失配时，下一份可能命中。
      */
     private fun locateBySignature(path: String, size: Long, mtime: Long): Long? {
-        readCachedOffset(size, mtime)?.let { return it }
-        for (hex in SIGS) {
-            val located = scanSignature(path, hex) ?: continue
-            writeCachedOffset(size, mtime, located)
-            return located
+        readCachedOffset(path, size, mtime)?.let {
+            if (it in 0..(size - HEADER_SIZE - SIGNATURE_SIZE) && it % 4 == 0L &&
+                matchesSignature(readHex(path, it, HEADER_SIZE + SIGNATURE_SIZE))) return it
         }
-        return null
+        val hit = NteWindows(fingerprints).read(path, size)?.values?.singleOrNull() ?: return null
+        if (hit < HEADER_SIZE) return null
+        val offset = (hit - HEADER_SIZE).toLong()
+        writeCachedOffset(path, size, mtime, offset)
+        return offset
     }
 
-    /** 单个特征码的全文件扫描；未命中或不唯一都返回 null。 */
-    private fun scanSignature(path: String, sigHex: String): Long? {
-        val sig = hexToBytes(sigHex)
-        var consumed = 0L
-        var carry = ByteArray(0)
-        var hit = -1L
-        var hits = 0
-
-        val ok = Shell.runBinary("cat ${Shell.quote(path)}", 180_000L) { chunk, n ->
-            val buf = if (carry.isEmpty()) {
-                chunk.copyOf(n)
-            } else {
-                ByteArray(carry.size + n).also {
-                    carry.copyInto(it)
-                    chunk.copyInto(it, carry.size, 0, n)
-                }
-            }
-            val base = consumed - carry.size
-            var i = 0
-            val limit = buf.size - sig.size
-            while (i <= limit) {
-                if (buf[i] == sig[0] && matchesAt(buf, i, sig)) {
-                    hits++
-                    if (hits > 1) return@runBinary false // 不唯一，不能安全打补丁
-                    hit = base + i
-                }
-                i++
-            }
-            consumed += n
-            val keep = minOf(sig.size - 1, buf.size)
-            carry = buf.copyOfRange(buf.size - keep, buf.size)
-            true
-        }
-
-        if (!ok || hits != 1 || hit < HEADER_SIZE) return null
-        return hit - HEADER_SIZE
-    }
-
-    private fun matchesAt(buf: ByteArray, at: Int, sig: ByteArray): Boolean {
-        for (k in 1 until sig.size) if (buf[at + k] != sig[k]) return false
-        return true
-    }
-
-    private fun hexToBytes(hex: String): ByteArray =
-        ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-
-    private fun readCachedOffset(size: Long, mtime: Long): Long? {
-        val text = Shell.run("cat ${Shell.quote(CACHE_FILE)} 2>/dev/null", 5_000L).stdout.trim()
+    private fun readCachedOffset(path: String, size: Long, mtime: Long): Long? {
+        val text = Shell.run("cat ${Shell.quote(cacheFile(path))} 2>/dev/null", 5_000L).stdout.trim()
         val parts = text.split('|')
         if (parts.size != 3) return null
         if (parts[0].toLongOrNull() != size) return null
@@ -194,13 +163,13 @@ object AnfPatcher {
         return parts[2].toLongOrNull()
     }
 
-    private fun writeCachedOffset(size: Long, mtime: Long, offset: Long) {
-        Shell.run("printf '%s' '$size|$mtime|$offset' > ${Shell.quote(CACHE_FILE)}", 5_000L)
+    private fun writeCachedOffset(path: String, size: Long, mtime: Long, offset: Long) {
+        Shell.run("printf '%s' '$size|$mtime|$offset' > ${Shell.quote(cacheFile(path))}", 5_000L)
     }
 
     /** 上次记录过的库大小；null 表示从未记录（没打过补丁，或缓存被清过）。 */
-    fun cachedLibSize(): Long? =
-        Shell.run("cat ${Shell.quote(CACHE_FILE)} 2>/dev/null", 5_000L)
+    fun cachedLibSize(pkg: String): Long? =
+        Shell.run("cat ${Shell.quote(cacheFile(libPath(pkg)))} 2>/dev/null", 5_000L)
             .stdout.trim().split('|').getOrNull(0)?.toLongOrNull()
 
     /**
@@ -212,8 +181,8 @@ object AnfPatcher {
      */
     fun healAfterUpdate(pkg: String) {
         val path = Shell.quote(libPath(pkg))
-        Shell.run("chattr -i $path 2>/dev/null", 8_000L)
-        Shell.run("rm -f ${Shell.quote(CACHE_FILE)}", 5_000L)
+        if (!LumenFpsPatch.active(pkg)) Shell.run("chattr -i $path 2>/dev/null", 8_000L)
+        Shell.run("rm -f ${Shell.quote(cacheFile(libPath(pkg)))}", 5_000L)
     }
 
     /** 打补丁会改 mtime，这里刷新一下缓存，免得下次又要重扫 260MB。 */
@@ -221,51 +190,60 @@ object AnfPatcher {
         if (BUILDS.containsKey(size)) return
         val now = Shell.run("stat -c %Y ${Shell.quote(path)} 2>/dev/null", 5_000L)
             .stdout.trim().toLongOrNull() ?: return
-        writeCachedOffset(size, now, offset)
+        writeCachedOffset(path, size, now, offset)
     }
 
     /** 打补丁。调用前请确保游戏进程已退出。 */
     @Synchronized
     fun apply(pkg: String): Result<String> {
+        if (NteUpdate.pending(pkg)) return Result.failure(IllegalStateException(NteUpdate.MESSAGE))
         val st = status(pkg)
         if (st.state == State.MISSING) return Result.failure(IllegalStateException("找不到 app_libs 里的 libUnreal.so"))
-        if (st.state == State.UNSUPPORTED_BUILD) return Result.failure(IllegalStateException(st.detail ?: "构建不支持"))
+        if (st.state == State.UNSUPPORTED_BUILD) return Result.failure(IllegalStateException(GameVersionNotice.ZH))
         if (st.state == State.PATCHED) return Result.success("已经是补丁状态，无需重复操作")
         if (st.state == State.UNKNOWN) {
-            return Result.failure(IllegalStateException("函数头不匹配（${st.currentHex}），可能是别的版本或已被修改"))
+            return Result.failure(IllegalStateException("异常错误，应用失败"))
         }
 
         replaceHeader(st, PATCH_HEX).getOrElse { return Result.failure(it) }
         val lock = Shell.run("chattr +i ${Shell.quote(st.libPath)}", 8_000L)
         return Result.success(
-            if (lock.ok) "补丁已写入并锁定" else "补丁已写入，但 chattr +i 失败，重启后可能被游戏还原",
+            if (lock.ok) "修改成功" else "修改成功，但校验失败，效果请以实际为准",
         )
     }
 
     /** 还原为原始字节。 */
     @Synchronized
     fun restore(pkg: String): Result<String> {
+        if (NteUpdate.pending(pkg)) return Result.failure(IllegalStateException(NteUpdate.MESSAGE))
         val st = status(pkg)
+        val keepLock = LumenFpsPatch.active(pkg)
         return when (st.state) {
-            State.PRISTINE -> unlock(st.libPath).map { "库已是原始状态" }
-            State.PATCHED -> replaceHeader(st, ORIGINAL_HEX).map { "已还原为原始字节" }
-            State.MISSING -> Result.failure(IllegalStateException("找不到 libUnreal.so"))
-            State.UNSUPPORTED_BUILD -> Result.failure(IllegalStateException(st.detail ?: "构建不支持"))
-            State.UNKNOWN -> Result.failure(IllegalStateException("ANF 函数特征或序言不匹配，无法安全还原"))
+            State.PRISTINE -> if (keepLock) Result.success("ANF 未启用") else unlock(st.libPath).map { "库已是原始状态" }
+            State.PATCHED -> {
+                val restored = replaceHeader(st, ORIGINAL_HEX)
+                if (keepLock && !Shell.run("chattr +i ${Shell.quote(st.libPath)}").ok) {
+                    return Result.failure(IllegalStateException(LumenFpsPatch.FAILURE))
+                }
+                restored.map { "已还原 ANF 原始字节" }
+            }
+            State.MISSING -> Result.failure(IllegalStateException("找不到游戏库"))
+            State.UNSUPPORTED_BUILD -> Result.failure(IllegalStateException(GameVersionNotice.ZH))
+            State.UNKNOWN -> Result.failure(IllegalStateException("ANF 函数特征不匹配，无法还原"))
         }
     }
 
     private fun unlock(libPath: String): Result<Unit> {
         val result = Shell.run("chattr -i ${Shell.quote(libPath)}", 8_000L)
         return if (result.ok) Result.success(Unit)
-        else Result.failure(IllegalStateException("解除游戏库锁定失败：${result.message}"))
+        else Result.failure(IllegalStateException("解除失败"))
     }
 
     private fun replaceHeader(st: Status, hex: String): Result<Unit> {
         val path = Shell.quote(st.libPath)
         val off = st.fileOffset
         val before = readHex(st.libPath, off, HEADER_SIZE + SIGNATURE_SIZE)
-        if (before.take(HEADER_SIZE * 2) != st.currentHex || before.drop(HEADER_SIZE * 2) !in SIGS) {
+        if (before.take(HEADER_SIZE * 2) != st.currentHex || !matchesSignature(before)) {
             return Result.failure(IllegalStateException("游戏库内容已变化，请重新检测后再试"))
         }
         unlock(st.libPath).getOrElse { return Result.failure(it) }
@@ -274,7 +252,7 @@ object AnfPatcher {
             "printf '$bytes' | dd of=$path bs=1 seek=$off count=$HEADER_SIZE conv=notrunc && sync",
             20_000L,
         )
-        if (!write.ok) return Result.failure(IllegalStateException("写入游戏库失败：${write.message}"))
+        if (!write.ok) return Result.failure(IllegalStateException("写入游戏库失败"))
         val after = readHex(st.libPath, off, HEADER_SIZE + SIGNATURE_SIZE)
         if (after != hex + before.drop(HEADER_SIZE * 2)) {
             return Result.failure(IllegalStateException("写入游戏库后复核失败"))

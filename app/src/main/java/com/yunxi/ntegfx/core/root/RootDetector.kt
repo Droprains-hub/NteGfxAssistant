@@ -31,7 +31,7 @@ data class RootStatus(
 object RootDetector {
 
     private const val PROBE = """
-        echo '@@id'; id
+        echo '@@id'; id -u
         echo '@@magisk'; (magisk -v 2>/dev/null) || true
         echo '@@ksud'; (ksud -V 2>/dev/null) || (ksud --version 2>/dev/null) || true
         echo '@@apd'; (apd -V 2>/dev/null) || true
@@ -49,7 +49,7 @@ object RootDetector {
         val sections = parseSections(shell.stdout)
 
         val idOut = sections["id"].orEmpty()
-        val granted = idOut.contains("uid=0")
+        val granted = shell.ok && idOut.trim() == "0"
 
         val magiskOut = sections["magisk"].orEmpty().trim()
         val ksudOut = sections["ksud"].orEmpty().trim()
@@ -104,7 +104,7 @@ object RootDetector {
     }
 
     fun requestAccess(): Boolean =
-        Shell.run("id", timeoutMs = 30_000).let { it.ok && it.stdout.contains("uid=0") }
+        Shell.run("id -u", timeoutMs = 30_000).let { it.ok && it.stdout.trim() == "0" }
 
     private fun parseSections(raw: String): Map<String, String> {
         val result = mutableMapOf<String, String>()

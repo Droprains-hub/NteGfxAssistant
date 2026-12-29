@@ -26,7 +26,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -43,50 +43,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.yunxi.ntegfx.data.AzurRegion
-import com.yunxi.ntegfx.data.Channel
-import com.yunxi.ntegfx.data.EndfieldRegion
-import com.yunxi.ntegfx.data.PetitRegion
+import com.yunxi.ntegfx.data.GameVersionRule
 import com.yunxi.ntegfx.ui.AppViewModel
+import com.yunxi.ntegfx.ui.DiscardChangesDialog
 import com.yunxi.ntegfx.ui.LocalStrings
 import com.yunxi.ntegfx.ui.components.StatusPill
 import com.yunxi.ntegfx.ui.theme.LocalNteExtra
 import com.yunxi.ntegfx.ui.theme.LocalNteMotion
 
-private val nteServers = Channel.entries.filter { it.usesIni }
-
-/** Placeholder entries for clients that are not supported yet. */
-private data class PendingRegion(val labelZh: String, val labelEn: String, val pkg: String)
-
-private data class PendingGame(val labelZh: String, val labelEn: String, val regions: List<PendingRegion>)
-
-private val pendingGames = listOf(
-    PendingGame(
-        "原神", "Genshin Impact",
-        listOf(
-            PendingRegion("官服", "Official", "com.miHoYo.Yuanshen"),
-            PendingRegion("B服", "bilibili", "com.miHoYo.ys.bilibili"),
-            PendingRegion("国际服", "Global", "com.miHoYo.GenshinImpact"),
-        ),
-    ),
-    PendingGame(
-        "崩坏：星穹铁道", "Honkai: Star Rail",
-        listOf(
-            PendingRegion("官服", "Official", "com.miHoYo.hkrpg"),
-            PendingRegion("B服", "bilibili", "com.miHoYo.hkrpg.bilibili"),
-            PendingRegion("国际服", "Global", "com.HoYoverse.hkrpgoversea"),
-        ),
-    ),
-    PendingGame(
-        "白银之城", "Silver Palace",
-        listOf(
-            PendingRegion("国际服", "Global", "com.elementagames.silverpalace.google"),
-        ),
-    ),
-)
-
-private fun isPackageInstalled(context: android.content.Context, pkg: String): Boolean =
-    runCatching { context.packageManager.getPackageInfo(pkg, 0) }.isSuccess
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,30 +62,32 @@ internal fun ServerPickerSheet(
     val strings = LocalStrings.current
     val extra = LocalNteExtra.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val installation = remember { Channel.entries.associateWith { vm.isInstalled(it) } }
-    val endfieldInstallation = remember { EndfieldRegion.entries.associateWith(vm::isEndfieldInstalled) }
-    val context = LocalContext.current
-    val pendingInstallation = remember(context) {
-        pendingGames.associateWith { game ->
-            game.regions.associateWith { isPackageInstalled(context, it.pkg) }
-        }
-    }
+    val catalog = remember(strings) { pickerGames(strings) }
+    var reload by remember { mutableStateOf(0) }
+    val packages = rememberInstalledServers(vm, catalog, reload)
     var showHelp by remember { mutableStateOf(false) }
     var unavailableSelected by remember { mutableStateOf(false) }
-    val nteInstalled = nteServers.any { installation.getValue(it) }
-    val onSelectChannel: (Channel) -> Unit = { channel ->
-        if (installation.getValue(channel)) {
-            vm.selectChannel(channel)
+    var pendingServer by remember { mutableStateOf<String?>(null) }
+
+    fun selectServer(pkg: String, discard: Boolean = false) {
+        if (!vm.canSwitchGame) return
+        if (!discard && pkg != vm.activePackage && vm.dirtyCount > 0) {
+            pendingServer = pkg
+            return
+        }
+        if (vm.selectGameServer(pkg)) {
+            if (discard) vm.resetEditing()
             onDismiss()
         } else {
             unavailableSelected = true
+            reload++
         }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
             Modifier
@@ -146,168 +112,32 @@ internal fun ServerPickerSheet(
                 )
             }
 
-            ServerGroup(
-                title = strings.nteGame,
-                installed = nteInstalled,
-                selected = vm.channel.usesIni,
-                onToggle = { unavailableSelected = false },
-            ) { expanded ->
-                ChannelRows(
-                    channels = nteServers,
-                    installation = installation,
-                    selectedChannel = vm.channel,
-                    selectedStateLabel = selectedStateLabel,
-                    onSelect = onSelectChannel,
-                    enabled = expanded,
-                )
-            }
-
-            ServerGroup(
-                title = strings.channelName(Channel.ENDFIELD) +
-                    if (strings.english) " (Testing)" else "（测试）",
-                installed = endfieldInstallation.values.any { it },
-                selected = vm.channel == Channel.ENDFIELD,
-                onToggle = { unavailableSelected = false },
-            ) { expanded ->
-                EndfieldRegion.entries.forEach { region ->
-                    val installed = endfieldInstallation.getValue(region)
-                    val selected = vm.channel == Channel.ENDFIELD && vm.endfieldRegion == region
-                    ServerRow(
-                        title = if (strings.english) region.labelEn else region.labelZh,
-                        packageName = region.pkg,
-                        installed = installed,
-                        selected = selected,
-                        stateLabel = when {
-                            !installed -> strings.notInstalled
-                            selected -> selectedStateLabel
-                            else -> strings.installed
-                        },
-                        enabled = expanded,
-                        onSelect = {
-                            if (installed) {
-                                vm.selectEndfieldRegion(region)
-                                Toast.makeText(
-                                    context,
-                                    if (strings.english) {
-                                        "Endfield support is in testing"
-                                    } else {
-                                        "终末地功能正在测试中"
-                                    },
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                                onDismiss()
-                            } else {
-                                unavailableSelected = true
-                            }
-                        },
-                    )
-                }
-            }
-
-            /* Same collapsed pattern as the Endfield group: pick a region inline. */
-            ServerGroup(
-                title = strings.channelName(Channel.AZUR),
-                installed = AzurRegion.entries.any(vm::isAzurInstalled),
-                selected = vm.channel == Channel.AZUR,
-                onToggle = { unavailableSelected = false },
-            ) { expanded ->
-                AzurRegion.entries.forEach { region ->
-                    val installed = vm.isAzurInstalled(region)
-                    val selected = vm.channel == Channel.AZUR && vm.region == region
-                    ServerRow(
-                        title = strings.regionName(region),
-                        packageName = region.pkg,
-                        installed = installed,
-                        selected = selected,
-                        stateLabel = when {
-                            !installed -> strings.notInstalled
-                            selected -> selectedStateLabel
-                            else -> strings.installed
-                        },
-                        enabled = expanded,
-                        onSelect = {
-                            if (installed) {
-                                vm.selectRegion(region)
-                                onDismiss()
-                            } else {
-                                unavailableSelected = true
-                            }
-                        },
-                    )
-                }
-            }
-
-            ServerGroup(
-                title = strings.channelName(Channel.PETIT),
-                installed = PetitRegion.entries.any(vm::isPetitInstalled),
-                selected = vm.channel == Channel.PETIT,
-                onToggle = { unavailableSelected = false },
-            ) { expanded ->
-                PetitRegion.entries.forEach { region ->
-                    val installed = vm.isPetitInstalled(region)
-                    val selected = vm.channel == Channel.PETIT && vm.petitRegion == region
-                    ServerRow(
-                        title = strings.petitRegionName(region),
-                        packageName = region.pkg,
-                        installed = installed,
-                        selected = selected,
-                        stateLabel = when {
-                            !installed -> strings.notInstalled
-                            selected -> selectedStateLabel
-                            else -> strings.installed
-                        },
-                        enabled = expanded,
-                        onSelect = {
-                            if (installed) {
-                                vm.selectPetitRegion(region)
-                                onDismiss()
-                            } else {
-                                unavailableSelected = true
-                            }
-                        },
-                    )
-                }
-            }
-
-            /*
-             * Clients that are wired up in the static scope but not supported
-             * yet: they expand like the others, but selecting only explains
-             * that the feature is still under testing.
-             */
-            pendingGames.forEach { game ->
-                val regionState = pendingInstallation[game].orEmpty()
-                ServerGroup(
-                    title = if (strings.english) game.labelEn else game.labelZh,
-                    installed = regionState.values.any { it },
-                    selected = false,
-                    onToggle = { unavailableSelected = false },
-                ) { expanded ->
-                    game.regions.forEach { region ->
-                        val installed = regionState[region] == true
-                        ServerRow(
-                            title = if (strings.english) region.labelEn else region.labelZh,
-                            packageName = region.pkg,
-                            installed = installed,
-                            selected = false,
-                            stateLabel = if (installed) strings.installed else strings.notInstalled,
-                            enabled = expanded,
-                            onSelect = {
-                                Toast.makeText(
-                                    context,
-                                    if (strings.english) {
-                                        "Under testing, not yet available"
-                                    } else {
-                                        "正在测试中，尚未开放"
-                                    },
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            },
+            if (packages == null) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            } else {
+                catalog.installedFirst(packages).forEach { game ->
+                    androidx.compose.runtime.key(game.title) {
+                        ServerGroup(
+                            game, packages, vm.activePackage, selectedStateLabel,
+                            canSelect = vm.settingsReady && vm.canSwitchGame,
+                            onSelect = { selectServer(it) },
                         )
                     }
                 }
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    pendingServer?.let { pkg ->
+        DiscardChangesDialog(
+            message = strings.undoChangesTitle.format(vm.dirtyCount),
+            onDismiss = { pendingServer = null },
+            onDiscard = {
+                pendingServer = null
+                selectServer(pkg, discard = true)
+            },
+        )
     }
 
     if (showHelp) {
@@ -323,27 +153,41 @@ internal fun ServerPickerSheet(
 }
 
 @Composable
-private fun ServerGroup(
-    title: String,
-    installed: Boolean,
-    selected: Boolean,
-    onToggle: () -> Unit,
-    rows: @Composable (expanded: Boolean) -> Unit,
+internal fun ServerGroup(
+    game: PickerGame,
+    packages: Set<String>,
+    active: String?,
+    selectedStateLabel: String,
+    canSelect: Boolean,
+    icon: (@Composable () -> Unit)? = null,
+    onSelect: (String) -> Unit,
 ) {
     val strings = LocalStrings.current
     val duration = LocalNteMotion.current.quick
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(game.title) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val installed = game.installed(packages)
     ServerRow(
-        title = title,
+        title = game.title,
         installed = installed,
-        selected = selected,
-        stateLabel = if (installed) strings.installed else strings.notInstalled,
-        expanded = expanded,
+        selected = game.servers.any { it.supported && it.pkg == active },
+        stateLabel = when {
+            game.unavailableMessage != null -> game.unavailableMessage
+            !game.supported -> strings.notConfigured
+            installed -> strings.installed
+            else -> strings.notInstalled
+        },
+        enabled = game.supported,
+        expanded = expanded.takeIf { game.supported },
+        icon = icon,
         onSelect = {
-            onToggle()
             expanded = !expanded
+            if (expanded) game.unavailableMessage?.let {
+                Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            }
         },
     )
+    if (!game.supported) return
     AnimatedVisibility(
         visible = expanded,
         enter = expandVertically(
@@ -355,36 +199,34 @@ private fun ServerGroup(
             shrinkTowards = Alignment.Top,
         ),
     ) {
-        Column(Modifier.padding(start = 16.dp)) { rows(expanded) }
-    }
-}
-
-@Composable
-private fun ChannelRows(
-    channels: List<Channel>,
-    installation: Map<Channel, Boolean>,
-    selectedChannel: Channel,
-    selectedStateLabel: String,
-    onSelect: (Channel) -> Unit,
-    enabled: Boolean = true,
-) {
-    val strings = LocalStrings.current
-    channels.forEach { channel ->
-        val installed = installation.getValue(channel)
-        val selected = selectedChannel == channel
-        ServerRow(
-            title = strings.channelName(channel),
-            packageName = channel.pkg.takeIf { channel.usesIni },
-            installed = installed,
-            selected = selected,
-            stateLabel = when {
-                !installed -> strings.notInstalled
-                selected -> selectedStateLabel
-                else -> strings.installed
-            },
-            enabled = enabled,
-            onSelect = { onSelect(channel) },
-        )
+        Column(Modifier.padding(start = 16.dp)) {
+            game.servers.sortedByDescending { it.pkg in packages }.forEach { server ->
+                val available = server.selectable(packages)
+                val selected = server.pkg == active && available
+                ServerRow(
+                    title = server.label,
+                    packageName = server.pkg,
+                    showDetails = server.showDetails,
+                    installed = available,
+                    selected = selected,
+                    stateLabel = when {
+                        !server.supported -> server.unavailableMessage ?: game.unavailableMessage ?: strings.serverNotSupportedYet
+                        !available -> strings.notInstalled
+                        selected -> selectedStateLabel
+                        else -> strings.installed
+                    },
+                    enabled = expanded && available && canSelect,
+                    showHintOnClick = !server.supported,
+                    onSelect = {
+                        if (GameVersionRule.supportsInstalled(context.packageManager, server.pkg)) {
+                            onSelect(server.pkg)
+                        } else {
+                            Toast.makeText(context, strings.unsupportedGameVersion, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -396,10 +238,14 @@ private fun ServerRow(
     stateLabel: String,
     onSelect: () -> Unit,
     enabled: Boolean = true,
+    showHintOnClick: Boolean = false,
+    showDetails: Boolean = true,
     packageName: String? = null,
     expanded: Boolean? = null,
+    icon: (@Composable () -> Unit)? = null,
 ) {
     val extra = LocalNteExtra.current
+    val context = LocalContext.current
     val background = when {
         selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         !installed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -410,26 +256,37 @@ private fun ServerRow(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.small)
             .background(background)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onSelect)
-            .alpha(if (installed) 1f else 0.55f)
+            .clickable(enabled = enabled || showHintOnClick, role = Role.Button) {
+                if (showHintOnClick) Toast.makeText(context, stateLabel, Toast.LENGTH_SHORT).show()
+                else onSelect()
+            }
+            .alpha(if (enabled || installed) 1f else 0.62f)
             .padding(horizontal = 12.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            icon()
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             )
-            if (packageName != null) {
+            if (showDetails && packageName != null) {
                 Text(
                     packageName,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (showDetails && showHintOnClick) {
+                Text(stateLabel, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        StatusPill(
+        if (!showHintOnClick) StatusPill(
             text = stateLabel,
             color = when {
                 !installed -> extra.neutral

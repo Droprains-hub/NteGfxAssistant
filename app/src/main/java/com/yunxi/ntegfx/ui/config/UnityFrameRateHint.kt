@@ -1,7 +1,7 @@
 package com.yunxi.ntegfx.ui.config
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalView
 import com.yunxi.ntegfx.ui.LocalStrings

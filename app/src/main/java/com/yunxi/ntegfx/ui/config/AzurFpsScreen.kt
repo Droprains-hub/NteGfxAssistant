@@ -24,7 +24,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,14 +41,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.yunxi.ntegfx.data.AzurFpsOptions
-import com.yunxi.ntegfx.data.AzurRegion
 import com.yunxi.ntegfx.data.AzurResolutionOptions
 import com.yunxi.ntegfx.ui.AppViewModel
 import com.yunxi.ntegfx.ui.LocalStrings
 import com.yunxi.ntegfx.ui.components.NteCard
 import com.yunxi.ntegfx.ui.components.NteChoiceButton
 import com.yunxi.ntegfx.ui.components.NteSwitch
-import com.yunxi.ntegfx.ui.components.PageTitle
 import com.yunxi.ntegfx.ui.components.PrimaryActionButton
 import com.yunxi.ntegfx.ui.components.StatusPill
 import androidx.compose.ui.layout.ContentScale
@@ -63,11 +61,11 @@ import kotlinx.coroutines.delay
 /**
  * 蓝色星原的配置页。
  *
- * 只保留三项：区服、帧率上限（含自定义）、渲染分辨率增强开关。
+ * 只保留三项：区服、帧率设置（含自定义）、渲染分辨率增强开关。
  * 帧率与分辨率的注入状态都在后台自愈，不再提供 LSPosed 注入开关。
  */
 @Composable
-fun AzurConfigScreen(vm: AppViewModel) {
+fun AzurConfigScreen(vm: AppViewModel, onSwitchGame: () -> Unit) {
     val strings = LocalStrings.current
     val extra = LocalNteExtra.current
     val dimens = LocalNteDimens.current
@@ -79,7 +77,8 @@ fun AzurConfigScreen(vm: AppViewModel) {
     val collapse by remember { derivedStateOf { (scroll.value / 340f).coerceIn(0f, 1f) } }
 
     var showServerSheet by remember { mutableStateOf(false) }
-    var showCustomFps by remember { mutableStateOf(false) }
+    val custom = !AzurFpsOptions.isPreset(vm.azurFps)
+    var showCustomFps by remember(vm.currentPkg, vm.azurFpsEnabled) { mutableStateOf(false) }
 
     // 进页面先拉一次，之后每 5 秒刷新游戏进程 / 注入心跳。
     LaunchedEffect(vm.channel) {
@@ -97,7 +96,7 @@ fun AzurConfigScreen(vm: AppViewModel) {
                 .padding(horizontal = dimens.pagePadding),
         ) {
             Spacer(Modifier.height(26.dp))
-            PageTitle(strings.configTitle, collapse = collapse)
+            ConfigPageTitle(strings.configTitle, vm.canSwitchGame, onSwitchGame, collapse)
             Spacer(Modifier.height(16.dp))
 
             // ---------------------------------------------------------- 区服卡
@@ -135,17 +134,11 @@ fun AzurConfigScreen(vm: AppViewModel) {
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             Icons.Filled.KeyboardArrowDown,
-                            contentDescription = strings.serverPicker,
+                            contentDescription = strings.display(strings.serverPicker),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (installed) strings.installed else strings.notInstalled,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
 
@@ -157,11 +150,15 @@ fun AzurConfigScreen(vm: AppViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = strings.azurFpsLabel,
+                            text = strings.frameRate,
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
+                        if (custom) {
+                            Text("${vm.azurFps} FPS", style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.width(12.dp))
+                        }
                         NteSwitch(
                             checked = vm.azurFpsEnabled,
                             onCheckedChange = { vm.applyAzurFpsEnabled(it) },
@@ -169,29 +166,13 @@ fun AzurConfigScreen(vm: AppViewModel) {
                         )
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AzurFpsOptions.values.forEach { fps ->
-                            NteChoiceButton(
-                                label = "$fps",
-                                selected = vm.azurFps == fps,
-                                modifier = Modifier.weight(1f),
-                                height = 42.dp,
-                                onClick = { vm.selectAzurFps(fps) },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    val custom = !AzurFpsOptions.isPreset(vm.azurFps)
-                    NteChoiceButton(
-                        label = if (custom) {
-                            strings.azurFpsCustomValue(vm.azurFps)
-                        } else {
-                            strings.azurFpsCustom
-                        },
-                        selected = custom,
-                        modifier = Modifier.fillMaxWidth(),
-                        height = 42.dp,
-                        onClick = { showCustomFps = true },
+                    FrameRateChoices(
+                        presets = AzurFpsOptions.values,
+                        current = vm.azurFps,
+                        custom = custom,
+                        enabled = vm.azurFpsEnabled,
+                        onPreset = vm::selectAzurFps,
+                        onCustom = { showCustomFps = true },
                     )
                 }
             }

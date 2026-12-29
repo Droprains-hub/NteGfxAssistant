@@ -67,10 +67,8 @@ object LspStatus {
         heartbeat: String = "azur120.txt",
         defaultTarget: Int = 120,
     ): Snapshot {
-        val lspDir = Shell.run("ls -d /data/adb/lspd 2>/dev/null", 6_000L).stdout.trim()
-        val managerInstalled = runCatching {
-            context.packageManager.getPackageInfo("org.lsposed.manager", 0)
-        }.isSuccess
+        val lspDir = Shell.run("ls -d /data/adb/lspd /data/adb/modules/zygisk_vector 2>/dev/null", 6_000L).stdout.trim()
+        val managerInstalled = LspActivation.managerPresent(context)
         val lsposed = lspDir.isNotBlank() || managerInstalled
 
         val text = Shell.run("cat ${heartbeatPath(pkg, heartbeat)} 2>/dev/null", 6_000L).stdout

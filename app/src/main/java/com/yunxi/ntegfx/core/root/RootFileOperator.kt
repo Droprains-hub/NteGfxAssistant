@@ -1,6 +1,7 @@
 package com.yunxi.ntegfx.core.root
 
 import android.util.Base64
+import com.yunxi.ntegfx.core.NteLibrary
 import com.yunxi.ntegfx.core.config.ConfigSchema
 import java.util.UUID
 
@@ -50,7 +51,28 @@ data class ConfigDirSnapshot(
  * 存在性判断统一使用 POSIX `test` 内建（`[ -e ]` / `[ -d ]` / `[ -f ]`）与命令退出码，
  * 不再依赖 `ls -Z` 或文本标记，避免不同 ROM 的 toybox 裁剪导致误判为"文件不存在"。
  */
-class RootFileOperator {
+class RootFileOperator(
+    private val defaultMode: () -> Boolean = Shell::supportsMountMaster,
+    private val executeShell: (String, Long, Boolean) -> ShellResult = Shell::execute,
+) {
+    // 只重试只读探测，后续文件操作沿用可见的挂载视图，不改变其他模块的 su 模式。
+    @Volatile private var directoryMode: Boolean? = null
+
+    private fun runFileCommand(command: String, timeoutMs: Long = 10_000L): ShellResult =
+        executeShell(command, timeoutMs, directoryMode ?: defaultMode())
+
+    private fun probeGameDirectory(script: String): ShellResult {
+        val mode = directoryMode ?: defaultMode()
+        val first = executeShell(script, 10_000L, mode)
+        if (first.ok) return first
+        val retry = executeShell(script, 10_000L, !mode)
+        if (retry.ok) directoryMode = !mode
+        return retry
+    }
+
+    internal companion object {
+        const val GAME_RUNNING = 35
+    }
 
     // ------------------------------------------------------------ 探测
 
@@ -60,7 +82,7 @@ class RootFileOperator {
             "(stat -c '%a|%U|%G|%s' $q 2>/dev/null) || true; " +
             "(ls -ld $q 2>/dev/null) || true; " +
             "else echo '@@ABSENT'; fi"
-        val result = Shell.run(script, timeoutMs = 20_000)
+        val result = runFileCommand(script, timeoutMs = 20_000)
         val out = result.stdout
         if (!out.contains("@@EXISTS")) {
             return FileProbe(exists = false, raw = (out + result.stderr).trim())
@@ -116,7 +138,7 @@ class RootFileOperator {
     fun isProcessRunning(pkg: String): Boolean {
         val q = Shell.quote(pkg)
         // pidof 对超长进程名可能截断，再用 ps 兜底匹配命令行
-        val result = Shell.run(
+        val result = runFileCommand(
             "if pidof $q >/dev/null 2>&1 || ps -A 2>/dev/null | grep -qF $q; then echo 1; else echo 0; fi",
             timeoutMs = 20_000,
         )
@@ -125,13 +147,13 @@ class RootFileOperator {
 
     fun isDirectory(path: String): Boolean {
         val q = Shell.quote(path)
-        val result = Shell.run("if [ -d $q ]; then echo 1; else echo 0; fi", timeoutMs = 20_000)
+        val result = runFileCommand("if [ -d $q ]; then echo 1; else echo 0; fi", timeoutMs = 20_000)
         return result.stdout.trim().startsWith("1")
     }
 
     fun readText(path: String): String? {
         val q = Shell.quote(path)
-        val result = Shell.run(
+        val result = runFileCommand(
             "if [ -f $q ]; then cat $q 2>/dev/null; else exit 7; fi",
             timeoutMs = 20_000,
         )
@@ -167,7 +189,7 @@ class RootFileOperator {
             appendLine("ls -la $q 2>/dev/null")
         }
 
-        val result = Shell.run(script, timeoutMs = 25_000)
+        val result = runFileCommand(script, timeoutMs = 25_000)
         val raw = result.stdout
 
         if (result.timedOut) {
@@ -175,7 +197,7 @@ class RootFileOperator {
         }
         if (raw.isBlank()) {
             val err = result.stderr.trim().ifBlank { "退出码 ${result.code}" }
-            return ConfigDirSnapshot(error = "无法执行命令：\$err")
+            return ConfigDirSnapshot(error = "无法执行命令：$err")
         }
 
         val dirExists = raw.contains("@@DIR:1")
@@ -231,9 +253,136 @@ class RootFileOperator {
 
     // ------------------------------------------------------------ 写入
 
-    fun mkdirs(dir: String): FileOpResult {
-        val step = exec("创建文件", "mkdir -p ${Shell.quote(dir)}")
-        return FileOpResult(step.ok, listOf(step))
+    // 只接受本区服主空间的系统路径。某些 ROM 的两个入口在 su 下可见性不同。
+    internal fun resolveBase(pkg: String, uid: Int, dataDir: String?,
+        run: (String) -> ShellResult = ::probeGameDirectory,
+    ): String? {
+        if (uid !in 10000..99999 || !pkg.matches(Regex("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+"))) return null
+        val roots = listOf("/data/user/0/$pkg", "/data/data/$pkg")
+        val candidates = roots.sortedByDescending { it == dataDir }
+        val script = """
+            for base in ${candidates.joinToString(" ")}; do
+                [ -d "${'$'}base" ] && [ ! -L "${'$'}base" ] || continue
+                echo "${'$'}base"
+                exit 0
+            done
+            exit 32
+        """.trimIndent()
+        val result = run(script)
+        return result.stdout.lineSequence().firstOrNull { result.ok && it in roots }
+    }
+
+    // 保留 ini 的 root:root 0444 锁。仅修复目录和 Vulkan PSO 缓存，不递归改游戏数据。
+    internal fun prepareGameFiles(
+        pkg: String,
+        uid: Int,
+        create: Boolean,
+        checkLegacy: Boolean,
+        baseDir: String = "/data/user/0/$pkg",
+        run: (String) -> ShellResult = { runFileCommand(it, timeoutMs = 20_000) },
+    ): FileOpResult {
+        if (uid !in 10000..99999) {
+            return FileOpResult(false, emptyList(), "数据异常，操作失败")
+        }
+        if (!pkg.matches(Regex("[a-zA-Z0-9_]+(\\.[a-zA-Z0-9_]+)+"))) {
+            return FileOpResult(false, emptyList(), "游戏包名无效，请重新选择区服")
+        }
+        require(baseDir == "/data/user/0/$pkg" || baseDir == "/data/data/$pkg")
+        // 目录属组可能与游戏 UID 不同。只按属主权限判断，避免无意义的 chown。
+        val script = """
+            fail() {
+                echo "prepare=${'$'}1 path=${'$'}2" >&2
+                exit "${'$'}1"
+            }
+            base=$baseDir
+            [ ! -L "${'$'}base" ] || fail 31 "${'$'}base"
+            [ -d "${'$'}base" ] || fail 32 "${'$'}base"
+            pidof $pkg >/dev/null 2>&1 && fail $GAME_RUNNING "${'$'}base"
+            umask 077
+            repair() {
+                meta=${'$'}(stat -c '%u:%a' "${'$'}1") || return 1
+                case "${'$'}2:${'$'}meta" in
+                    u+rwx:$uid:*7??|u+rw:$uid:*[67]??) return 0 ;;
+                esac
+                if [ "${'$'}2" = u+rw ]; then
+                    [ "${'$'}(stat -c %h "${'$'}1")" = 1 ] || return 1
+                fi
+                case "${'$'}meta" in
+                    0:*) chown $uid:$uid "${'$'}1" || return 1 ;;
+                    $uid:*) ;;
+                    *) return 1 ;;
+                esac
+                case "${'$'}2:${'$'}meta" in
+                    u+rwx:*:*7??|u+rw:*:*[67]??) ;;
+                    *) chmod "${'$'}2" "${'$'}1" || return 1 ;;
+                esac
+                restorecon "${'$'}1" 2>/dev/null || :
+            }
+            dir=${'$'}base
+            for part in files UnrealGame HT HT Saved Config Android; do
+                dir="${'$'}dir/${'$'}part"
+                [ ! -L "${'$'}dir" ] || fail 31 "${'$'}dir"
+                if [ ! -d "${'$'}dir" ]; then
+                    [ ! -e "${'$'}dir" ] || fail 36 "${'$'}dir"
+                    [ "$create" = true ] || break
+                    mkdir "${'$'}dir" || fail 37 "${'$'}dir"
+                    # 新建目录为 0700，须交给游戏，否则游戏无法进入。
+                    chown $uid:$uid "${'$'}dir" || fail 39 "${'$'}dir"
+                    restorecon "${'$'}dir" 2>/dev/null || :
+                else
+                    # 已有目录和缓存仅尝试修复，以实际配置读写和锁定结果为准。
+                    repair "${'$'}dir" u+rwx || :
+                fi
+                if [ "${'$'}part" = Saved ]; then
+                    for cache in "${'$'}dir"/VulkanPSO.cache*; do
+                        [ -f "${'$'}cache" ] && [ ! -L "${'$'}cache" ] || continue
+                        repair "${'$'}cache" u+rw || :
+                    done
+                fi
+            done
+        """.trimIndent()
+        val legacy = if (checkLegacy && NteLibrary.supportsHotUpdate(pkg)) """
+            lib="${'$'}base/${NteLibrary.RELATIVE}"
+            [ -f "${'$'}lib" ] && [ "${'$'}(readlink -f "${'$'}lib")" = "${'$'}lib" ] || exit 0
+            [ "${'$'}(stat -c %s "${'$'}lib")" = "${NteLibrary.OLD_SIZE}" ] || exit 0
+            id=${'$'}(dd if="${'$'}lib" bs=1 skip=${NteLibrary.ID_OFFSET} count=20 2>/dev/null | od -An -tx1 -v | tr -d '[:space:]')
+            [ "${'$'}id" = "${NteLibrary.OLD_ID}" ] || exit 0
+            bak="${'$'}lib${NteLibrary.BACKUP}"
+            [ ! -e "${'$'}bak" ] && [ ! -L "${'$'}bak" ] || exit 0
+            pidof $pkg >/dev/null 2>&1 && fail $GAME_RUNNING "${'$'}base"
+            chattr -i "${'$'}lib" 2>/dev/null || :
+            mv -n "${'$'}lib" "${'$'}bak" || fail 41 "${'$'}lib"
+        """.trimIndent() else ""
+        val update = if (NteLibrary.supportsHotUpdate(pkg)) """
+            if
+                ${NteUpdate.probe(pkg, baseDir)}
+            then
+                pidof $pkg >/dev/null 2>&1 && fail $GAME_RUNNING "${'$'}base"
+                chattr -i "${'$'}current" || fail 42 "${'$'}current"
+            fi
+        """.trimIndent() else ""
+        val result = run(script + "\n" + update + "\n" + legacy)
+        if (result.ok) return FileOpResult(true, emptyList())
+        val code = if (result.timedOut) -2 else result.code
+        val step = OpStep("准备游戏目录", result.command, code, result.stderr.trim(), result.durationMs)
+        val target = if ("/VulkanPSO.cache" in step.stderr) "游戏缓存" else "游戏目录"
+        val message = when {
+            result.timedOut -> "准备游戏目录超时，请检查 Root 授权后重试"
+            "No space left on device" in step.stderr -> "存储空间不足，请清理空间后重试"
+            "Read-only file system" in step.stderr -> "游戏所在存储为只读，无法写入配置"
+            else -> when (code) {
+                31 -> "游戏目录含符号链接，已停止写入"
+                32 -> "无法访问游戏数据目录，请先启动游戏再完全退出"
+                GAME_RUNNING -> "请先完全退出游戏再执行"
+                36 -> "游戏配置目录被同名文件占用"
+                37 -> "无法创建游戏配置目录，请检查 Root 权限"
+                39, 40 -> "无法修复${target}权限，请检查 Root 授权"
+                41 -> "无法备份旧版游戏库，已取消写入"
+                42 -> "无法解除旧版游戏库锁定，请检查 Root 权限"
+                else -> "准备游戏目录失败（$code），请检查目录和文件访问权限"
+            }
+        }
+        return FileOpResult(false, listOf(step), message)
     }
 
     private val configNames = listOf(ConfigSchema.FILE_GAME_USER, ConfigSchema.FILE_DEVICE, ConfigSchema.FILE_ENGINE)
@@ -246,7 +395,8 @@ class RootFileOperator {
         val script = buildString {
             appendLine("dir=${Shell.quote(dir)}")
             appendLine("backup=${Shell.quote(backup.backupDir)}")
-            appendLine("mkdir -m 700 \"\$backup\" || exit 1")
+            appendLine("umask 077")
+            appendLine("mkdir \"\$backup\" || exit 1")
             appendLine("for name in ${configNames.joinToString(" ")}; do")
             appendLine("  target=\"\$dir/\$name\"")
             appendLine("  if [ -e \"\$target\" ] || [ -L \"\$target\" ]; then")
@@ -302,7 +452,7 @@ class RootFileOperator {
         val dir = target.substringBeforeLast('/')
         val tmp = "$target.tmp-${UUID.randomUUID()}"
 
-        val mkdir = exec("创建目录", "mkdir -p ${Shell.quote(dir)}")
+        val mkdir = exec("检查目录", "test -d ${Shell.quote(dir)}")
         steps += mkdir
         if (!mkdir.ok) return FileOpResult(false, steps, "无法创建配置文件")
 
@@ -310,9 +460,7 @@ class RootFileOperator {
         val contextRef = if (existing.exists) target else "$dir/${ConfigSchema.FILE_GAME_USER}"
 
         val encoded = Base64.encodeToString(content.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        // 不能把整份内容塞进一个 shell 参数：Linux 单参数上限约 128KB，
-        // 而 DeviceProfiles 密文化后 Base64 会到 200KB+，会直接 E2BIG。
-        // 按 4 的倍数切块（Base64 每 4 字符是独立三元组），首块覆盖、其余追加。
+        // 按四字符对齐的块传输文本，避免超过 shell 的单参数长度上限。
         val chunks = encoded.chunked(24_000)
         var write: OpStep
         if (chunks.isEmpty()) {
@@ -395,6 +543,21 @@ class RootFileOperator {
         return FileOpResult(step.ok, listOf(step))
     }
 
+    /** Only unlink top-level INIs. Never follow links through a game-writable directory. */
+    internal fun clearNteIni(base: String): FileOpResult {
+        val script = """
+            cd ${Shell.quote(base)} || exit 31
+            for part in files UnrealGame HT HT Saved Config Android; do
+                [ ! -L "./${'$'}part" ] && cd "./${'$'}part" || exit 32
+            done
+            find . -maxdepth 1 -type f -iname '*.ini' -exec rm -f {} + || exit 33
+            left=${'$'}(find . -maxdepth 1 -type f -iname '*.ini' -print) || exit 34
+            [ -z "${'$'}left" ] || exit 35
+        """.trimIndent()
+        val step = exec("清除异常配置", script, timeoutMs = 25_000)
+        return FileOpResult(step.ok && step.stderr.isBlank(), listOf(step))
+    }
+
     fun clearDir(dir: String): FileOpResult {
         val quoted = Shell.quote(dir)
         val step = exec(
@@ -415,7 +578,7 @@ class RootFileOperator {
     }
 
     fun listFiles(dir: String): List<String> {
-        val result = Shell.run(
+        val result = runFileCommand(
             "if [ -d ${Shell.quote(dir)} ]; then ls -1A ${Shell.quote(dir)} 2>/dev/null; fi",
             timeoutMs = 20_000,
         )
@@ -441,13 +604,13 @@ class RootFileOperator {
             appendLine("echo '@@PKGINFO'")
             appendLine("dumpsys package $packageName 2>/dev/null | grep -E 'userId=|versionName=' | head -4")
         }
-        val result = Shell.run(script, timeoutMs = 60_000)
+        val result = runFileCommand(script, timeoutMs = 60_000)
         val merged = (result.stdout + "\n" + result.stderr)
         return merged.lines().map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     private fun exec(name: String, command: String, timeoutMs: Long = 20_000): OpStep {
-        val result = Shell.run(command, timeoutMs)
+        val result = runFileCommand(command, timeoutMs)
         return OpStep(
             name = name,
             command = command,

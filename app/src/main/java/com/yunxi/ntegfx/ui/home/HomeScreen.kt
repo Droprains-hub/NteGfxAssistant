@@ -1,5 +1,8 @@
 package com.yunxi.ntegfx.ui.home
 
+import com.yunxi.ntegfx.ui.config.regionLabel
+import androidx.core.graphics.drawable.toBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -33,7 +36,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.yunxi.ntegfx.ui.text.DisplayText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -49,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.yunxi.ntegfx.core.device.DeviceInfo
 import com.yunxi.ntegfx.core.root.RootManager
 import com.yunxi.ntegfx.data.ChannelKind
+import com.yunxi.ntegfx.data.ZenlessRegion
 import com.yunxi.ntegfx.data.ConfigState
 import com.yunxi.ntegfx.ui.AppViewModel
 import com.yunxi.ntegfx.ui.LocalStrings
@@ -94,7 +98,13 @@ fun HomeScreen(vm: AppViewModel, onOpenConfig: () -> Unit) {
                     Stagger(2) {
                         NteCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Image(
+                                if (vm.isWuwa || vm.isSilver) {
+                                    val pm = LocalContext.current.packageManager
+                                    val pkg = vm.activePackage
+                                    remember(pkg) {
+                                        runCatching { pm.getApplicationIcon(pkg).toBitmap(144, 144).asImageBitmap() }.getOrNull()
+                                    }?.let { Image(it, null, Modifier.size(40.dp).clip(RoundedCornerShape(11.dp))) }
+                                } else Image(
                                     painter = painterResource(vm.channel.gameIconRes()),
                                     contentDescription = null,
                                     modifier = Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)),
@@ -139,12 +149,20 @@ private fun AuthorizationCard(vm: AppViewModel) {
 
     NteCard(onClick = { vm.refresh(requestRoot = true) }) {
         val rootOk = root.granted
+        val module = vm.lsp
+        val framework = vm.frameworkName
         val lspOk = vm.lspActive
         // 星布谷地选 60 帧时只静默写 PlayerPrefs，不需要 LSPosed；
         // 其他帧率以及异环/蓝色星原都需要模块。
-        val needsLsp = !(vm.channel.kind == ChannelKind.UNITY_PREFS && vm.petitFps == 60)
+        val needsLsp = vm.isSilver || vm.isWuwa || vm.channel.kind != ChannelKind.UNITY_PREFS ||
+            com.yunxi.ntegfx.data.PetitFpsOptions.needsNative(vm.petitFps.takeIf { vm.petitFpsEnabled }, vm.petitResolutionBoost)
         val authOk = rootOk && (!needsLsp || lspOk)
         val managerName = if (root.manager == RootManager.NONE) "Root" else root.manager.displayName
+        val title = when {
+            !needsLsp -> if (rootOk) strings.rootGrantedWith(managerName) else strings.rootNotGranted
+            module == null -> strings.loading
+            else -> strings.moduleStatus(managerName, rootOk, framework, module.authorized)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             StatusMark(
                 granted = authOk,
@@ -153,23 +171,15 @@ private fun AuthorizationCard(vm: AppViewModel) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 AnimatedContent(
-                    targetState = rootOk to lspOk,
+                    targetState = title,
                     transitionSpec = {
                         (fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.94f))
                             .togetherWith(fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.98f))
                     },
                     label = "authState",
-                ) { (hasRoot, hasLsp) ->
+                ) { status ->
                     Text(
-                        text = when {
-                            hasRoot && (!needsLsp || hasLsp) ->
-                                if (needsLsp) strings.rootAndLspGranted(managerName)
-                                else strings.rootGrantedWith(managerName)
-                            hasRoot -> strings.lspNotGranted
-                            hasLsp && needsLsp -> strings.rootNotGrantedLspOk
-                            needsLsp -> strings.rootAndLspNotGranted(managerName)
-                            else -> strings.rootNotGranted
-                        },
+                        text = status,
                         style = MaterialTheme.typography.titleLarge,
                     )
                 }
@@ -178,9 +188,9 @@ private fun AuthorizationCard(vm: AppViewModel) {
                     text = when {
                         authOk -> strings.tapToRecheck
                         !needsLsp -> strings.rootGrantHint
-                        rootOk -> strings.lspEnableHint
+                        rootOk -> strings.lspEnableHint(framework)
                         lspOk -> strings.rootGrantHint
-                        else -> strings.rootAndLspHint
+                        else -> strings.rootAndLspHint(framework)
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -215,11 +225,29 @@ private fun DeviceDetails() {
 @Composable
 private fun GameDetails(vm: AppViewModel) {
     val strings = LocalStrings.current
+    if (vm.isWuwa || vm.isSilver) {
+        val pkg = vm.activePackage
+        val pm = LocalContext.current.packageManager
+        val version = remember(pkg) { runCatching { pm.getPackageInfo(pkg, 0).versionName }.getOrNull() }
+        val silver = vm.silverRegion
+        if (silver != null) {
+            KeyValueRow(strings.currentChannel, strings.silverServer(silver))
+            KeyValueRow(strings.gameVersion, version ?: "-")
+            return
+        }
+        val server = vm.wuwaServer ?: return
+        KeyValueRow(strings.currentChannel, (if (strings.english) "Wuthering Waves · " else "鸣潮 · ") + server.regionLabel(strings.english))
+        KeyValueRow(strings.gameVersion, version ?: "-")
+        return
+    }
     val channel = strings.channelName(vm.channel)
     val region = when (vm.channel.kind) {
         ChannelKind.UNITY_FPS -> strings.regionName(vm.region)
         ChannelKind.UNITY_PREFS -> strings.petitRegionName(vm.petitRegion)
+        ChannelKind.GENSHIN -> if (strings.english) vm.genshinRegion.labelEn else vm.genshinRegion.labelZh
+        ChannelKind.STAR_RAIL -> if (strings.english) vm.starRailRegion.labelEn else vm.starRailRegion.labelZh
         ChannelKind.ENDFIELD -> if (strings.english) vm.endfieldRegion.labelEn else vm.endfieldRegion.labelZh
+        ChannelKind.ZZZ -> if (strings.english) ZenlessRegion.labelEn else ZenlessRegion.labelZh
         ChannelKind.UE_INI -> null
     }
 

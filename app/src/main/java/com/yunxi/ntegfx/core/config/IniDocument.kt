@@ -132,6 +132,55 @@ class IniDocument private constructor(
         }
     }
 
+    internal fun hasMarker(section: String, marker: String): Boolean {
+        var inside = false
+        for (line in lines) {
+            val header = sectionPattern.matchEntire(line)
+            if (header != null) inside = header.groupValues[1].trim().equals(section, true)
+            if (inside && line.trim() == marker) return true
+        }
+        return false
+    }
+
+    /** 预设首次启用时原地注释旧行，切档只替换接管项，关闭时还原原行和缺键状态。 */
+    internal fun updateOverrides(
+        section: String, marker: String, keys: Set<String>, values: Map<String, String>,
+    ) {
+        val managed = hasMarker(section, marker)
+        if (!managed && values.isEmpty()) return
+        val saved = "$marker.Previous "
+        val names = keys.mapTo(mutableSetOf()) { it.lowercase() }
+        fun matches(line: String) =
+            entryPattern.matchEntire(line)?.groupValues?.get(1)?.trim()?.lowercase() in names
+
+        var inside = false
+        var insertAt = -1
+        val iterator = lines.listIterator()
+        while (iterator.hasNext()) {
+            val raw = iterator.next()
+            val header = sectionPattern.matchEntire(raw)
+            if (header != null) {
+                inside = header.groupValues[1].trim().equals(section, true)
+                if (inside && insertAt < 0) insertAt = iterator.nextIndex()
+                continue
+            }
+            if (!inside) continue
+            when {
+                raw.trim() == marker -> iterator.remove()
+                managed && raw.startsWith(saved) && matches(raw.removePrefix(saved)) -> {
+                    if (values.isEmpty()) iterator.set(raw.removePrefix(saved))
+                }
+                matches(raw) -> if (managed) iterator.remove() else iterator.set(saved + raw)
+            }
+        }
+        if (values.isEmpty()) return
+        if (insertAt < 0) {
+            lines.add("[$section]")
+            insertAt = lines.size
+        }
+        lines.addAll(insertAt, listOf(marker) + values.map { (key, value) -> "$key=$value" })
+    }
+
     companion object {
         fun parse(text: String): IniDocument {
             val normalized = text.removePrefix("\uFEFF").replace("\r\n", "\n").replace('\r', '\n')

@@ -2,3 +2,9 @@ com.yunxi.ntegfx.xposed.NteGuardHook
 com.yunxi.ntegfx.xposed.AzurFpsHook
 com.yunxi.ntegfx.xposed.PetitFpsHook
 com.yunxi.ntegfx.xposed.EndfieldGraphicsHook
+com.yunxi.ntegfx.xposed.SilverConsoleHook
+com.wuwa.config.manager.hook.MainHook
+com.yunxi.ntegfx.xposed.GenshinUidHook
+com.yunxi.ntegfx.xposed.GenshinEngineHook
+com.yunxi.ntegfx.xposed.StarRailGraphicsHook
+com.yunxi.ntegfx.xposed.ZenlessGraphicsHook
